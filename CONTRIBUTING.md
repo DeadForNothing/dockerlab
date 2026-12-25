@@ -18,11 +18,11 @@ Thank you for contributing to DockerLab! Please follow these guidelines to keep 
 ## Checklist for Adding a New Stack Adapter
 
 Create `templates/<stack>/` with:
-- [ ] `adapter.json` (runtime, `allowed_webservers`, `default_database` / `allowed_databases`, `ports`, optional `shared_cache_volumes`, `secrets`, `modes`, `healthcheck`, `hooks`)
-- [ ] `compose.yml` (ports bound strictly to `127.0.0.1`, `edge` network, optional `dockerlab-services`)
+- [ ] `adapter.json` (runtime, `detect` rules, `allowed_webservers`, `default_database` / `allowed_databases`, `ports`, optional `shared_cache_volumes`, `secrets`, `modes`, `healthcheck`, `hooks`)
+- [ ] `compose.yml` (uses `${SOURCE_DIR:-./src}`, ports bound strictly to `127.0.0.1`, `edge` network, optional `dockerlab-services`)
 - [ ] `dockerlab.yml` and `.env.example` (no real secrets)
 - [ ] `.gitignore` (ignores `.env`, `*.sql`, `*.sql.gz`, logs, build artifacts)
-- [ ] `adapter.sh` (`chmod +x`, optional stack lifecycle hooks)
+- [ ] `adapter.sh` (`chmod +x`, resolves `SOURCE_DIR`, optional read-only JSON `inspect` hook with zero secrets)
 - [ ] `guide.md` (short pure-English terminal guide, zero HTML)
 - [ ] `README.md` (bilingual EN/FA with `[English](#english) | [فارسی](#فارسی)`)
 
@@ -61,11 +61,11 @@ Make sure all Markdown links resolve with zero broken references and that no rea
 ## چک‌لیست افزودن یک آداپتر (استک) جدید
 
 یک پوشه `templates/<stack>/` بسازید شامل:
-- [ ] `adapter.json` (مشخصات runtime، وب‌سرورها، دیتابیس‌های مجاز، پورت‌ها، کش مشترک اختیاری، secretها، `modes`، `healthcheck` و `hooks`)
-- [ ] `compose.yml` (اتصال پورت‌ها فقط به `127.0.0.1`، شبکه `edge` و `dockerlab-services` در صورت نیاز)
+- [ ] `adapter.json` (مشخصات runtime، قوانین `detect`، وب‌سرورها، دیتابیس‌های مجاز، پورت‌ها، کش مشترک اختیاری، secretها، `modes`، `healthcheck` و `hooks`)
+- [ ] `compose.yml` (استفاده از `${SOURCE_DIR:-./src}`، اتصال پورت‌ها فقط به `127.0.0.1`، شبکه `edge` و `dockerlab-services` در صورت نیاز)
 - [ ] `dockerlab.yml` و `.env.example` (بدون رمز واقعی)
 - [ ] `.gitignore` (نادیده‌گرفتن `.env`، `*.sql`، `*.sql.gz`، لاگ‌ها و خروجی‌های Build)
-- [ ] `adapter.sh` (`chmod +x`، هوک‌های اختیاری استک)
+- [ ] `adapter.sh` (`chmod +x`، پشتیبانی از `SOURCE_DIR` و هوک اختیاری فقط-خواندنی `inspect` بدون چاپ Secret)
 - [ ] `guide.md` (راهنمای کوتاه فقط انگلیسی برای ترمینال، بدون HTML)
 - [ ] `README.md` (دوزبانه EN/FA)
 

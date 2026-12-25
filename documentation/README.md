@@ -6,7 +6,7 @@
 
 # English
 
-Complete reference documentation for **DockerLab `v2.0.0`** — modular local Docker infrastructure and the multi-stack `dev` CLI.
+Complete reference documentation for **DockerLab `v2.1.0`** — modular local Docker infrastructure and the multi-stack `dev` CLI.
 
 > **Safety first:** Read [DOCKER_SAFETY.md](../DOCKER_SAFETY.md), [SECURITY.md](../SECURITY.md), and [AGENTS.md](../AGENTS.md) before running any cleanup or deletion command.
 
@@ -18,8 +18,8 @@ Complete reference documentation for **DockerLab `v2.0.0`** — modular local Do
 - [Roadmap](./roadmap.md)
 - [Runtime, Archiving & CLI Decisions](./architecture/runtime-and-cli-readiness.md)
 
-## `dev` CLI & Operations (`v2.0.0`)
-- [`dev` CLI Complete Reference](./cli/README.md)
+## `dev` CLI & Operations (`v2.1.0`)
+- [`dev` CLI Complete Reference (including `dev adopt` & `SOURCE_DIR`)](./cli/README.md)
 - [Shared Database Upgrade & Rollback Guide (MariaDB & PostgreSQL)](./operations/database-upgrade-guide.md)
 - [Shared Services Compose (`infrastructure/compose.yml`)](../infrastructure/compose.yml)
 - [Services Manifest (`infrastructure/services.json`)](../infrastructure/services.json)
@@ -50,7 +50,7 @@ Complete reference documentation for **DockerLab `v2.0.0`** — modular local Do
 
 # فارسی
 
-فهرست جامع مستندات **DockerLab `v2.0.0`** — زیرساخت ماژولار Docker و ابزار خط فرمان چنداستکه `dev`.
+فهرست جامع مستندات **DockerLab `v2.1.0`** — زیرساخت ماژولار Docker و ابزار خط فرمان چنداستکه `dev`.
 
 > **ایمنی پیش از هر عملیات:** پیش از اجرای دستورات حذف یا پاک‌سازی، [DOCKER_SAFETY.md](../DOCKER_SAFETY.md)، [SECURITY.md](../SECURITY.md) و [AGENTS.md](../AGENTS.md) را مطالعه کنید.
 
@@ -59,9 +59,9 @@ Complete reference documentation for **DockerLab `v2.0.0`** — modular local Do
 - [شروع کار](./getting-started.md) · [معماری کلی](./architecture.md) · [مبانی Docker](./docker-fundamentals.md) · [راهنمای Docker Compose](./docker-compose-guide.md) · [نقشه راه](./roadmap.md)
 - [معماری نهایی Runtime، بایگانی پروژه و آمادگی CLI](./architecture/runtime-and-cli-readiness.md)
 
-## ابزار `dev` CLI و عملیات (`v2.0.0`)
+## ابزار `dev` CLI و عملیات (`v2.1.0`)
 
-- [راهنمای کامل `dev` CLI](./cli/README.md)
+- [راهنمای کامل `dev` CLI (شامل `dev adopt` و `SOURCE_DIR`)](./cli/README.md)
 - [راهنمای آپگرید و Rollback سرویس‌های مشترک دیتابیس](./operations/database-upgrade-guide.md)
 - [Compose سرویس‌های مشترک](../infrastructure/compose.yml) · [مانیفست نسخه‌ها](../infrastructure/services.json) · [سیاست تگ ایمیج‌ها](../infrastructure/image-policy.json) · [پروفایل‌های `local-db`](../infrastructure/db-profiles/local-mariadb.yml)
 

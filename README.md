@@ -6,7 +6,9 @@
 
 # English
 
-A modular local Docker development infrastructure and dependency-free multi-stack CLI (`dev` **`v2.0.0`**) built to run dozens of projects over time **without image explosion, port collisions, or accidental data loss**.
+A modular local Docker development infrastructure and dependency-free multi-stack CLI (`dev` **`v2.1.0`**) built to run dozens of projects over time **without image explosion, port collisions, or accidental data loss**.
+
+- **Adopt existing local or Git projects (`dev adopt`)** — attach non-Dockerized directories in-place via `SOURCE_DIR` (zero `.git` pollution), `--copy`/`--move`, or safe `git clone --`, with data-driven `detect`/`inspect`, allowlisted `--spec`, mode-`0600` `.env` backup, and optional `--import-db`.
 
 - **Shared canonical images + read-only web configs** — reuse fixed PHP/Python/Node/Go/Rust images and official pinned `nginx:*-alpine` / `httpd:*-alpine` containers with read-only config mounts (`--web-tag`, `dev web switch`, `dev upgrade web/php`).
 - **Shared or isolated per-project databases (`--db-version`)** — run on shared MariaDB 11.8 / PostgreSQL 18, or attach an isolated `local-db` container with automatic PostgreSQL `<=17` vs `>=18` volume mount handling.
@@ -94,11 +96,16 @@ source <(dev completion bash)
 # source <(dev completion zsh)
 ```
 
-### 3. Common `v2.0.0` Commands
+### 3. Common `v2.1.0` Commands
 ```bash
-dev --version                                        # dev 2.0.0
+dev --version                                        # dev 2.1.0
 dev infra up                                         # Start MariaDB + Redis
 dev stacks                                           # List discovered stack adapters
+
+# Adopt existing local or Git projects (in-place via SOURCE_DIR, zero .git pollution)
+dev adopt ./my-laravel-app --dry-run
+dev adopt ./my-laravel-app --profile vite --import-db dump.sql.gz --yes
+dev adopt https://github.com/org/repo.git --yes
 
 # Create projects (shared DB or isolated local-db via --db-version)
 dev create wordpress my-site --web nginx --web-tag 1.30.9-alpine --runtime-version 8.4
@@ -155,9 +162,10 @@ Released under the [MIT License](./LICENSE) — Copyright (c) 2026 AliReza Jafar
 
 # فارسی
 
-زیرساخت توسعه محلی ماژولار بر پایه Docker همراه ابزار خط فرمان چنداستکه و کم‌وابستگی (**`dev` `v2.0.0`**) برای اجرای ده‌ها پروژه در طول زمان **بدون انفجار Image، بدون تداخل پورت و بدون خطر حذف داده‌ها**.
+زیرساخت توسعه محلی ماژولار بر پایه Docker همراه ابزار خط فرمان چنداستکه و کم‌وابستگی (**`dev` `v2.1.0`**) برای اجرای ده‌ها پروژه در طول زمان **بدون انفجار Image، بدون تداخل پورت و بدون خطر حذف داده‌ها**.
 
 - **Imageهای مشترک + پیکربندی Read-only وب‌سرور** — استفاده مجدد از ایمیج‌های ثابت PHP/Python/Node/Go/Rust و ایمیج‌های رسمی پین‌شده `nginx:*-alpine` و `httpd:*-alpine` با mount فقط-خواندنی (`--web-tag`، `dev web switch`، `dev upgrade web/php`).
+- **اتصال پروژه‌های موجود (`dev adopt`):** با `SOURCE_DIR` درجا، `--copy`/`--move` یا کلون Git، همراه تشخیص هوشمند استک، بررسی `composer.json`، `--spec` امن و `--import-db` (`dev guide adopt`).
 - **دیتابیس مشترک یا ایزوله به‌ازای هر پروژه (`--db-version`)** — استفاده از MariaDB 11.8 / PostgreSQL 18 مشترک یا ساخت کانتینر `local-db` ایزوله با تشخیص خودکار مسیر Volume در PostgreSQL (`<=17` در برابر `>=18`).
 - **معماری آداپتر بدون Hardcode** — افزودن استک جدید فقط با ساخت یک پوشه در `templates/<stack>/` و فایل `adapter.json` انجام می‌شود.
 - **چرخه حیات امن، Snapshot آنلاین و `refcount` پاک‌سازی** — اسنپ‌شات آنلاین دیتابیس (`0600` + SHA-256)، `dev archive --dump-db`، افزودن/حذف ایمن `redis` وسط پروژه و حفاظت از ایمیج‌های سفارشی پروژه‌های `archived` در `dev clean`.

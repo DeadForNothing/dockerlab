@@ -50,6 +50,7 @@ dev upgrade my-app web --tag 1.31.11-alpine
 - **Two `.env` files:** Root `.env` holds Compose config; `src/.env` belongs to Laravel. `dev sync` updates only infra keys (`DB_*`, `REDIS_*`, `APP_URL`) and preserves `APP_KEY` and custom variables.
 - **OPcache:** `opcache.revalidate_freq = 0` is configured in `config/php-override.ini`.
 - **Safety:** NEVER run `docker compose down -v`.
+- **Adopt (`v2.1.0`):** Supports `SOURCE_DIR` (`dev adopt`), outranks `node` for hybrid Laravel + Inertia/React/Vite repos, and inspects `composer.json`, `package.json`, `DB_CONNECTION`, and Redis driver keys without printing secrets.
 
 ---
 
@@ -82,5 +83,6 @@ dev upgrade my-app web --tag 1.31.11-alpine
 - فایل ریشه `.env` فقط برای Compose است و `src/.env` مخصوص Laravel. در `dev sync` مقدار `APP_KEY` و کلیدهای سفارشی دست‌نخورده می‌مانند.
 - `opcache.revalidate_freq = 0` در `config/php-override.ini` تنظیم شده است.
 - هرگز `docker compose down -v` اجرا نکنید.
+- **اتصال پروژه موجود (`v2.1.0`):** پشتیبانی از `SOURCE_DIR` (`dev adopt`)؛ اولویت بالاتر از `node` برای پروژه‌های ترکیبی Laravel + Inertia/React/Vite و بررسی `composer.json`، `package.json`، `DB_CONNECTION` و کلیدهای Redis بدون چاپ Secret.
 
 </div>

@@ -37,6 +37,7 @@ dev run my-rust-api shell
 - `rust:1.100.1-bookworm` includes `buildpack-deps` (`gcc`/`build-essential`). If crates need extra libs (e.g., `pkg-config`, `libssl-dev`), build one shared `dockerlab/rust:stable` image rather than per-project images.
 - Set `APP_CMD=cargo watch -x run` in root `.env` for hot-reload, or enable `profiles: [worker]` in `dockerlab.yml` (`WORKER_CMD` in `.env`).
 - **Safety:** NEVER run `docker compose down -v`.
+- **Adopt (`v2.1.0`):** Supports `SOURCE_DIR` (`dev adopt`), detects `Cargo.toml`, and reads package/edition hints via `inspect` (`clean-target` respects `SOURCE_DIR`).
 
 ---
 
@@ -63,5 +64,6 @@ dev run my-rust-api shell
 - در صورت نیاز به کتابخانه‌های اضافه مثل `pkg-config` یا `libssl-dev`، فقط یک ایمیج مشترک `dockerlab/rust:stable` بسازید (نه ایمیج اختصاصی برای هر پروژه).
 - برای Hot-reload مقدار `APP_CMD=cargo watch -x run` را در `.env` ریشه تنظیم کنید.
 - هرگز `docker compose down -v` اجرا نکنید.
+- **اتصال پروژه موجود (`v2.1.0`):** پشتیبانی از `SOURCE_DIR`، تشخیص `Cargo.toml` و پشتیبانی `clean-target` از `SOURCE_DIR`.
 
 </div>

@@ -32,6 +32,7 @@ Override `APP_CMD` / `WORKER_CMD` in root `.env` (e.g., `APP_CMD=python manage.p
 - `dev sync` updates only infra keys (`DB_*`, `REDIS_*`, URL-encoded `DATABASE_URL` / `REDIS_URL`) in `src/.env`, preserving `APP_SECRET` and custom keys.
 - `dev archive my-api --dump-db` keeps `src/` and `src/.venv/` intact (and preserves `local-db` volume if used).
 - NEVER run `docker compose down -v`.
+- **Adopt (`v2.1.0`):** Supports `SOURCE_DIR` (`dev adopt`), auto-detects `pyproject.toml`/`requirements.txt`/`manage.py`/`Pipfile`, and inspects without printing secrets.
 
 ---
 
@@ -63,5 +64,6 @@ Override `APP_CMD` / `WORKER_CMD` in root `.env` (e.g., `APP_CMD=python manage.p
 - `dev sync` مقدار `APP_SECRET` و کلیدهای سفارشی را در `src/.env` حفظ می‌کند.
 - `dev archive` پوشه `src/.venv/` و Volume اختصاصی `local-db` را حفظ می‌کند.
 - هرگز `docker compose down -v` اجرا نکنید.
+- **اتصال پروژه موجود (`v2.1.0`):** پشتیبانی از `SOURCE_DIR` و تشخیص خودکار `pyproject.toml`/`requirements.txt`/`manage.py`/`Pipfile` در `dev adopt`.
 
 </div>

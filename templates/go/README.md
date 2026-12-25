@@ -32,6 +32,7 @@ Shared cache volumes (ownership `1000:1000` initialized automatically by `adapte
 - Install `air` into the shared cache volume and set `APP_CMD=go run github.com/air-verse/air@latest` in root `.env`, then `dev restart my-go-api`.
 - Enable the optional `worker` profile in `dockerlab.yml` (`profiles: [worker]`) and run `dev sync my-go-api && dev restart my-go-api`.
 - **Safety:** NEVER run `docker compose down -v`.
+- **Adopt (`v2.1.0`):** Supports `SOURCE_DIR` (`dev adopt`), detects `go.mod`, and reads module/Go version hints via `inspect`.
 
 ---
 
@@ -60,5 +61,6 @@ Shared cache volumes (ownership `1000:1000` initialized automatically by `adapte
 - برای Hot-reload مقدار `APP_CMD=go run github.com/air-verse/air@latest` را در `.env` ریشه تنظیم و `dev restart` بزنید.
 - برای پردازشگر پس‌زمینه، `profiles: [worker]` را در `dockerlab.yml` اضافه کنید و `dev sync && dev restart` اجرا نمایید.
 - هرگز `docker compose down -v` اجرا نکنید.
+- **اتصال پروژه موجود (`v2.1.0`):** پشتیبانی از `SOURCE_DIR` و تشخیص `go.mod` همراه استخراج نام ماژول و نسخه Go در `dev adopt`.
 
 </div>

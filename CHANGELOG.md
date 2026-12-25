@@ -8,6 +8,13 @@
 
 All notable changes to DockerLab are documented here (derived from actual Git release tags).
 
+## `v2.1.0` (2026-12-25)
+- Added `dev adopt <source>` (`cli/core/adopt.py`) to bring existing non-Dockerized local directories or Git URLs (`https://`, `http://`, `ssh://`, `git@`, `file://`) into DockerLab without custom images or polluting `.git`.
+- Added backward-compatible `SOURCE_DIR` support across all 6 `templates/*/compose.yml`, `templates/*/adapter.sh`, and `cli/core/config.py:resolve_source_dir()` (existing v1/v2 projects keep defaulting to `./src`), integrated with `snapshot` `.git` metadata, `web switch` `.htaccess` checks, `service remove redis`, and `upgrade php` `composer.json` checks.
+- Added data-driven `detect` scoring rules in all 6 `templates/*/adapter.json` (e.g., `laravel` outranks `node` for hybrid Laravel + Inertia/React/Vite repos) and read-only zero-secret JSON `inspect` hooks in all 6 `templates/*/adapter.sh`.
+- Added strict allowlisted `--spec` / embedded `dockerlab.yml` & `.dockerlab.yml` parsing (`yaml.safe_load` only, zero script execution), mode-`0600` `.env` backup before first sync, safe `git clone --`, `--import-db` (`.sql`/`.sql.gz`), and explicit `--install-deps`.
+- Added `dev guide adopt`, Bash/Zsh stack-aware & path completion for `dev adopt`, and updated bilingual EN/FA documentation.
+
 ## `v2.0.0` (2026-12-25)
 - Added optional per-project `local-db` profiles (`infrastructure/db-profiles/local-mariadb.yml` and `local-postgres.yml`) via `dev create --db-version <tag>`, with automatic PostgreSQL mount path selection (`<=17` → `/var/lib/postgresql/data`, `>=18` → `/var/lib/postgresql`) and `db_mode: shared|local` tracking in `dockerlab.yml`, `archive-meta.json`, and snapshot metadata.
 - Added `dev upgrade <project> php --version <8.x> [--force]` with pure-Python `composer.json` (`require.php` & `ext-*`) compatibility checks, live `PHP_MAJOR_MINOR` verification, and automatic rollback.
@@ -61,6 +68,7 @@ All notable changes to DockerLab are documented here (derived from actual Git re
 
 فهرست تغییرات کلیدی DockerLab بر اساس تگ‌های واقعی Git:
 
+- **`v2.1.0`:** افزودن دستور `dev adopt <source>` (`cli/core/adopt.py`) برای آوردن پروژه‌های محلی یا مخازن Git بدون ایمیج اختصاصی و بدون آلوده‌کردن `.git`، پشتیبانی عقب‌سازگار از `SOURCE_DIR` در هر ۶ قالب و هسته CLI (`snapshot`, `web switch`, `service remove redis`, `upgrade php`)، قوانین داده‌محور `detect` و هوک فقط-خواندنی `inspect` (بدون نشت Secret)، اعتبارسنجی سخت‌گیرانه `--spec`/`.dockerlab.yml` (`yaml.safe_load` + لیست سفید)، بکاپ `0600` از `.env` اصلی پیش از اولین `sync`، ایمپورت اختیاری `--import-db` (`.sql`/`.sql.gz`)، راهنمای `dev guide adopt` و تکمیل خودکار Bash/Zsh.
 - **`v2.0.0`:** افزودن پروفایل‌های ایزوله `local-db` با `--db-version` (مدیریت خودکار مسیر Volume در PostgreSQL `<=17` و `>=18`)، `dev upgrade <project> php --version <8.x>` با گارد `composer.json` و Rollback خودکار، شمارش ارجاع ایمیج در `dev clean` با حفاظت از پروژه‌های `archived` و `fail-safe`، راهنمای آپگرید سرویس‌های مشترک DB، استانداردسازی کامل مستندات دوزبانه EN/FA و افزودن `CONTRIBUTING.md`، `SECURITY.md` و `CHANGELOG.md`.
 - **`v1.9.0`:** لیست سفید `image-policy.json`، دستور `dev images tags` با کش ۲۴ ساعته، mount فقط-خواندنی کانفیگ‌های وب‌سرور روی ایمیج‌های رسمی `nginx:*-alpine`/`httpd:*-alpine`، `--web-tag`، `dev web switch` و `dev upgrade web` با Config Test Gate و Rollback خودکار.
 - **`v1.8.0`:** Snapshot آنلاین دیتابیس (`dev snapshot`) با مجوز `0600` و SHA-256، مدیریت ایمن Redis وسط پروژه (`dev service`)، `--app-version` و `opcache.revalidate_freq = 0`.

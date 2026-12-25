@@ -36,6 +36,7 @@ dev run my-node-app shell
 ```
 - **Pure frontend isolation:** For frontend-only apps (React/Vite without DB/Redis), set `enabled: false` for services in `dockerlab.yml` and remove `dockerlab-services` from the project's `compose.yml`.
 - **Safety:** NEVER run `docker compose down -v`.
+- **Adopt (`v2.1.0`):** Supports `SOURCE_DIR` (`dev adopt`), detects `package.json` (yields to `laravel` on hybrid repos), and lists frameworks/scripts via `inspect`.
 
 ---
 
@@ -68,5 +69,6 @@ dev run my-node-app shell
 - هوک‌ها: `install`، `build`، `test` و `shell` (`dev run my-node-app <hook>`).
 - برای پروژه‌های فرانت‌اند خالص، اتصال `dockerlab-services` را از `compose.yml` پروژه بردارید.
 - هرگز `docker compose down -v` اجرا نکنید.
+- **اتصال پروژه موجود (`v2.1.0`):** پشتیبانی از `SOURCE_DIR` و تشخیص `package.json` (در پروژه‌های ترکیبی اولویت با `laravel` است) و فریم‌ورک‌ها در `dev adopt`.
 
 </div>

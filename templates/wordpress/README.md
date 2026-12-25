@@ -34,6 +34,7 @@ dev run my-site cron
 - **Tested with WooCommerce, Redis & Imagick:** Imagick supports JPEG/PNG/WebP; `redis-cache` isolates keys via `WP_REDIS_PREFIX`. Save **Settings -> Permalinks -> Save Changes** once after activating WooCommerce.
 - **OPcache:** Template sets `opcache.revalidate_freq = 0` in `config/php-override.ini` for instant dev reloads.
 - **Safety:** NEVER run `docker compose down -v`.
+- **Adopt (`v2.1.0`):** Supports `SOURCE_DIR` (in-place or `--copy`/`--move`), auto-detects `$wp_version` from `wp-includes/version.php` via `inspect` (zero secrets printed).
 
 ---
 
@@ -66,5 +67,6 @@ dev run my-site cron
 - **WooCommerce، Redis و Imagick:** پشتیبانی JPEG/PNG/WebP فعال است؛ پس از فعال‌سازی WooCommerce یک‌بار **Settings → Permalinks → Save Changes** را ذخیره کنید.
 - **OPcache توسعه:** `opcache.revalidate_freq = 0` در `config/php-override.ini` فعال است.
 - **ایمنی:** هرگز `docker compose down -v` اجرا نکنید.
+- **اتصال پروژه موجود (`v2.1.0`):** پشتیبانی از `SOURCE_DIR` (درجا یا `--copy`/`--move`) و تشخیص خودکار `$wp_version` از `wp-includes/version.php` در `dev adopt`.
 
 </div>
