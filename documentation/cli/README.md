@@ -9,6 +9,17 @@
 ## ۱. دستورات اصلی
 
 ```bash
+# راهنمای تعاملی (انگلیسی)، نسخه و Topic Guideها
+dev -h / dev --help
+dev -V / dev --version
+dev --no-color --help
+dev help [command] [subcommand]   # مثلاً: dev help infra up | dev help php enable
+dev guide --list                  # فهرست موضوعات عمومی و استک‌های کشف‌شده
+dev guide [topic] [--pager]       # quickstart, stacks, db, profiles, lifecycle, php, safety یا نام استک
+dev guide --all | grep -i postgres
+dev completion bash > ~/.local/share/bash-completion/completions/dev
+dev completion zsh                # چاپ اسکریپت سازگار با Zsh/compdef
+
 # مدیریت سرویس‌های مشترک (هرگز -v اجرا نمی‌کند)
 dev infra up [--tools] [--postgres]
 dev infra status
@@ -81,6 +92,34 @@ dev cleanup --execute [--containers] [--networks] [--dangling-images]
    - `hooks`: نام Hookها و دستور اجرای اسکریپت (مثلاً `post_create`, `post_start`, `cron`, `artisan`, `vite`, `pytest`)
 2. **`compose.yml`، `dockerlab.yml`، `.env.example`** — قالب واقعی پروژه.
 3. **`adapter.sh` (اختیاری، `chmod +x`)** — منطق اختصاصی همان استک که با متغیرهای `DL_STACK`، `DL_PROJECT_PATH`، `DL_PROJECT_NAME`، `DL_CREATE_MODE`، `DL_HOST_UID` و `DL_HOST_GID` صدا زده می‌شود.
+4. **`guide.md` (اختیاری، انگلیسی کوتاه)** — اگر داخل `templates/<stack>/` وجود داشته باشد، دستور `dev guide <stack>` دقیقاً همان را نمایش می‌دهد (و در `dev create` داخل پروژه کپی نمی‌شود). اگر نباشد، یک راهنمای استاندارد به‌صورت خودکار از فیلدهای `adapter.json` تولید می‌شود.
 
 > **رجیستری مرکزی:** تمام پروژه‌ها در `~/.dockerlab/projects.json` (بیرون از Git، نوشتن اتمی با قفل) ثبت می‌شوند تا تداخل پورت در **همه استک‌ها** تشخیص داده شود.
 > **دورزدن Proxy روی localhost:** تمام Healthcheckهای داخلی روی `127.0.0.1` بدون عبور از `HTTP_PROXY`/`HTTPS_PROXY` اجرا می‌شوند.
+
+---
+
+## ۴. فعال‌سازی Tab Completion (Bash و Zsh)
+
+تکمیل خودکار با هندلر سریع و مخفی `dev __complete` کار می‌کند که **هرگز دستور `docker` را صدا نمی‌زند** و فقط فایل‌های محلی (`adapter.json`ها، `projects.json` و `extensions.json`) را می‌خواند.
+
+### Bash (بدون نیاز به `sudo` و بدون دست‌زدن به `~/.bashrc`)
+در Ubuntu 24.04 مسیر کاربر به‌صورت خودکار در شل‌های جدید بارگذاری می‌شود:
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+dev completion bash > ~/.local/share/bash-completion/completions/dev
+```
+
+برای فعال‌سازی در **همین نشست فعلی**:
+
+```bash
+source <(dev completion bash)
+```
+
+### Zsh (در صورت نصب بودن `zsh`)
+```zsh
+source <(dev completion zsh)
+```
+
+(برای بارگذاری دائمی در Zsh، خط بالا را پس از `compinit` در `~/.zshrc` اضافه کنید.)

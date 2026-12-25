@@ -230,7 +230,7 @@ def _sync_project_env(
 
 def _copy_template(adapter: dict[str, Any], dest: Path) -> None:
     src = Path(adapter["_dir"])
-    skip = {"adapter.json", "adapter.sh"}
+    skip = {"adapter.json", "adapter.sh", "guide.md"}
     dest.mkdir(parents=True, exist_ok=True)
     for item in src.iterdir():
         if item.name in skip:

@@ -6,150 +6,307 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 # Resolve symlink target so ~/.local/bin/dev finds ~/DockerLab/cli/core cleanly
 CLI_DIR = Path(__file__).resolve().parent
 if str(CLI_DIR) not in sys.path:
     sys.path.insert(0, str(CLI_DIR))
 
-from core import commands  # noqa: E402
+# Fast-path hidden completion handler BEFORE importing heavy CLI modules (zero Docker calls)
+if len(sys.argv) >= 2 and sys.argv[1] == "__complete":
+    from core import completion as _completion  # noqa: E402
+    raise SystemExit(_completion.main_complete(sys.argv[2:]))
+
+from core import commands, completion, help_docs  # noqa: E402
 
 
-def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="dev", description="DockerLab multi-stack local development CLI (MVP v1)")
-    sub = p.add_subparsers(dest="command", required=True)
+class _DevHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Clean help formatter preserving EXAMPLES and SEE ALSO blocks."""
 
-    # infra
-    p_inf = sub.add_parser("infra", help="Manage shared DockerLab infrastructure (MariaDB, Redis, phpMyAdmin, optional PostgreSQL)")
-    p_inf.add_argument("action", choices=["up", "down", "status"])
-    p_inf.add_argument("--tools", action="store_true", help="Include optional tools profile (phpMyAdmin)")
-    p_inf.add_argument("--postgres", action="store_true", help="Include optional postgres profile (PostgreSQL)")
-    p_inf.set_defaults(func=commands.cmd_infra)
+
+def _make_sub(
+    subparsers: Any,
+    name: str,
+    *,
+    spec_key: str | None = None,
+    aliases: list[str] | None = None,
+    color: bool = False,
+    add_help_extras: bool = True,
+) -> argparse.ArgumentParser:
+    key = spec_key or name
+    spec = help_docs.COMMAND_SPECS.get(key) or {}
+    kwargs: dict[str, Any] = {
+        "help": spec.get("summary", ""),
+        "description": spec.get("description", ""),
+        "formatter_class": _DevHelpFormatter,
+    }
+    if aliases:
+        kwargs["aliases"] = aliases
+    if add_help_extras:
+        epilog = help_docs.format_epilog(key, color=color)
+        if epilog:
+            kwargs["epilog"] = epilog
+    return subparsers.add_parser(name, **kwargs)
+
+
+def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
+    root = argparse.ArgumentParser(
+        prog="dev",
+        add_help=False,
+        formatter_class=_DevHelpFormatter,
+    )
+    root.add_argument("-h", "--help", action="store_true", dest="show_help", help="Show help message and exit")
+    root.add_argument("-V", "--version", action="store_true", dest="show_version", help="Show version and paths")
+    root.add_argument("--no-color", action="store_true", dest="no_color", help="Disable ANSI colors")
+
+    # Map command paths (e.g. "create", "infra up", "php enable") -> ArgumentParser for `dev help`
+    cmd_parsers: dict[str, argparse.ArgumentParser] = {}
+    sub = root.add_subparsers(dest="command", required=False)
+
+    # infra (with true nested subcommands: up, down, status)
+    p_inf = _make_sub(sub, "infra", color=color)
+    inf_sub = p_inf.add_subparsers(dest="action", required=True)
+    p_inf_up = _make_sub(inf_sub, "up", spec_key="infra up", color=color)
+    p_inf_up.add_argument("--tools", action="store_true", help="Include optional tools profile (phpMyAdmin)")
+    p_inf_up.add_argument("--postgres", action="store_true", help="Include optional postgres profile (PostgreSQL)")
+    p_inf_up.set_defaults(func=commands.cmd_infra)
+
+    p_inf_dn = _make_sub(inf_sub, "down", spec_key="infra down", color=color)
+    p_inf_dn.set_defaults(func=commands.cmd_infra)
+
+    p_inf_st = _make_sub(inf_sub, "status", spec_key="infra status", color=color)
+    p_inf_st.set_defaults(func=commands.cmd_infra)
+
+    cmd_parsers["infra"] = p_inf
+    cmd_parsers["infra up"] = p_inf_up
+    cmd_parsers["infra down"] = p_inf_dn
+    cmd_parsers["infra status"] = p_inf_st
 
     # stacks
-    p_st = sub.add_parser("stacks", help="List available stack adapters from templates/")
+    p_st = _make_sub(sub, "stacks", color=color)
     p_st.set_defaults(func=commands.cmd_stacks)
+    cmd_parsers["stacks"] = p_st
 
     # create
-    p_cr = sub.add_parser("create", help="Create a new project from a stack adapter")
-    p_cr.add_argument("stack")
-    p_cr.add_argument("name")
-    p_cr.add_argument("--port", type=int)
+    p_cr = _make_sub(sub, "create", color=color)
+    p_cr.add_argument("stack", help="Stack adapter name (see `dev stacks`)")
+    p_cr.add_argument("name", help="Project slug (lowercase letters, digits, hyphens; max 48)")
+    p_cr.add_argument("--port", type=int, help="Override primary localhost port")
     p_cr.add_argument("--extra-port", action="append", help="Extra port mapping name=port (repeatable)")
-    p_cr.add_argument("--dir")
-    p_cr.add_argument("--runtime-version")
-    p_cr.add_argument("--web")
-    p_cr.add_argument("--db", "--database", dest="db", help="Database engine (mariadb, postgres, or none; validated against adapter)")
-    p_cr.add_argument("--mode")
-    p_cr.add_argument("--tools", action="store_true")
-    p_cr.add_argument("--no-start", action="store_true")
-    p_cr.add_argument("--dry-run", action="store_true")
+    p_cr.add_argument("--dir", help="Custom destination directory (default: adapter projects_dir/<name>)")
+    p_cr.add_argument("--runtime-version", help="Override default runtime version (validated against adapter)")
+    p_cr.add_argument("--web", help="Webserver type (e.g., nginx, apache, or none)")
+    p_cr.add_argument("--db", "--database", dest="db", help="Database engine: mariadb, postgres, or none (validated against adapter)")
+    p_cr.add_argument("--mode", help="Scaffold mode (e.g., fresh or empty; validated against adapter)")
+    p_cr.add_argument("--tools", action="store_true", help="Also start optional tools profile (phpMyAdmin)")
+    p_cr.add_argument("--no-start", action="store_true", help="Create and register project without starting containers")
+    p_cr.add_argument("--dry-run", action="store_true", help="Validate choices and print JSON plan without touching disk or Docker")
     p_cr.set_defaults(func=commands.cmd_create)
+    cmd_parsers["create"] = p_cr
 
     # register
-    p_rg = sub.add_parser("register", help="Non-destructively register an existing project directory")
-    p_rg.add_argument("path")
+    p_rg = _make_sub(sub, "register", color=color)
+    p_rg.add_argument("path", help="Path to existing project directory containing dockerlab.yml")
     p_rg.set_defaults(func=commands.cmd_register)
+    cmd_parsers["register"] = p_rg
 
     # start / stop / restart
-    p_sa = sub.add_parser("start", help="Sync env, start project, check extensions and health")
-    p_sa.add_argument("name")
-    p_sa.add_argument("--tools", action="store_true")
+    p_sa = _make_sub(sub, "start", color=color)
+    p_sa.add_argument("name", help="Registered project name")
+    p_sa.add_argument("--tools", action="store_true", help="Also start optional tools profile (phpMyAdmin)")
     p_sa.set_defaults(func=commands.cmd_start)
+    cmd_parsers["start"] = p_sa
 
-    p_so = sub.add_parser("stop", help="Stop project containers (preserving containers & volumes)")
-    p_so.add_argument("name")
+    p_so = _make_sub(sub, "stop", color=color)
+    p_so.add_argument("name", help="Registered project name")
     p_so.set_defaults(func=commands.cmd_stop)
+    cmd_parsers["stop"] = p_so
 
-    p_re = sub.add_parser("restart", help="Sync env and recreate/restart project containers")
-    p_re.add_argument("name")
+    p_re = _make_sub(sub, "restart", color=color)
+    p_re.add_argument("name", help="Registered project name")
     p_re.set_defaults(func=commands.cmd_restart)
+    cmd_parsers["restart"] = p_re
 
     # archive / restore / delete
-    p_ar = sub.add_parser("archive", help="Archive project runtime (keeps source, config, and volumes)")
-    p_ar.add_argument("name")
-    p_ar.add_argument("--dump-db", action="store_true")
+    p_ar = _make_sub(sub, "archive", color=color)
+    p_ar.add_argument("name", help="Registered project name")
+    p_ar.add_argument("--dump-db", action="store_true", help="Dump database to .dockerlab/archives/*.sql.gz (mode 0600)")
     p_ar.set_defaults(func=commands.cmd_archive)
+    cmd_parsers["archive"] = p_ar
 
-    p_rs = sub.add_parser("restore", help="Restore an archived project")
-    p_rs.add_argument("name")
-    p_rs.add_argument("--restore-db")
-    p_rs.add_argument("--no-start", action="store_true")
+    p_rs = _make_sub(sub, "restore", color=color)
+    p_rs.add_argument("name", help="Registered project name")
+    p_rs.add_argument("--restore-db", help="Explicit path to *.sql.gz dump to import (verifies db_engine)")
+    p_rs.add_argument("--no-start", action="store_true", help="Mark restored (and import DB if given) without starting containers")
     p_rs.set_defaults(func=commands.cmd_restore)
+    cmd_parsers["restore"] = p_rs
 
-    p_dl = sub.add_parser("delete", help="Delete project runtime or entire project (requires --confirm <name>)")
-    p_dl.add_argument("name")
-    p_dl.add_argument("--runtime-only", action="store_true")
-    p_dl.add_argument("--purge-all", action="store_true")
-    p_dl.add_argument("--confirm")
+    p_dl = _make_sub(sub, "delete", color=color)
+    p_dl.add_argument("name", help="Registered project name")
+    p_dl.add_argument("--runtime-only", action="store_true", help="Remove only containers and edge network")
+    p_dl.add_argument("--purge-all", action="store_true", help="Remove runtime, directory, and registry entry (keeps shared DB volumes)")
+    p_dl.add_argument("--confirm", help="Must exactly match <name> to confirm deletion")
     p_dl.set_defaults(func=commands.cmd_delete)
+    cmd_parsers["delete"] = p_dl
 
     # sync
-    p_sy = sub.add_parser("sync", help="Sync .env from dockerlab.yml preserving existing secrets")
-    p_sy.add_argument("name")
+    p_sy = _make_sub(sub, "sync", color=color)
+    p_sy.add_argument("name", help="Registered project name")
     p_sy.set_defaults(func=commands.cmd_sync)
+    cmd_parsers["sync"] = p_sy
 
     # list / status
-    p_li = sub.add_parser("list", help="List registered projects")
-    p_li.add_argument("--state")
-    p_li.add_argument("--stack")
+    p_li = _make_sub(sub, "list", color=color)
+    p_li.add_argument("--state", help="Filter by state (e.g., running, stopped, archived, configured)")
+    p_li.add_argument("--stack", help="Filter by stack adapter name")
     p_li.set_defaults(func=commands.cmd_list)
+    cmd_parsers["list"] = p_li
 
-    p_ss = sub.add_parser("status", help="Show detailed status for a project (or list all)")
-    p_ss.add_argument("name", nargs="?")
+    p_ss = _make_sub(sub, "status", color=color)
+    p_ss.add_argument("name", nargs="?", help="Optional project name (omit to list all)")
     p_ss.set_defaults(func=commands.cmd_status)
+    cmd_parsers["status"] = p_ss
 
     # logs / exec / run
-    p_lg = sub.add_parser("logs", help="View project container logs")
-    p_lg.add_argument("name")
-    p_lg.add_argument("service", nargs="?")
-    p_lg.add_argument("--tail", type=int, default=50)
+    p_lg = _make_sub(sub, "logs", color=color)
+    p_lg.add_argument("name", help="Registered project name")
+    p_lg.add_argument("service", nargs="?", help="Optional Compose service name")
+    p_lg.add_argument("--tail", type=int, default=50, help="Number of trailing log lines (default: 50)")
     p_lg.set_defaults(func=commands.cmd_logs)
+    cmd_parsers["logs"] = p_lg
 
-    p_ex = sub.add_parser("exec", help="Execute a command inside a project service container")
-    p_ex.add_argument("name")
-    p_ex.add_argument("service")
-    p_ex.add_argument("cmd", nargs=argparse.REMAINDER)
+    p_ex = _make_sub(sub, "exec", color=color)
+    p_ex.add_argument("name", help="Registered project name")
+    p_ex.add_argument("service", help="Target Compose service name")
+    p_ex.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute after `--`")
     p_ex.set_defaults(func=commands.cmd_exec)
+    cmd_parsers["exec"] = p_ex
 
-    p_rn = sub.add_parser("run", help="Run an adapter-defined hook for a project (e.g., cron)")
-    p_rn.add_argument("name")
-    p_rn.add_argument("hook")
+    p_rn = _make_sub(sub, "run", color=color)
+    p_rn.add_argument("name", help="Registered project name")
+    p_rn.add_argument("hook", help="Hook name declared in the stack's adapter.json")
     p_rn.set_defaults(func=commands.cmd_run)
+    cmd_parsers["run"] = p_rn
 
     # php runtime management (generic across PHP-based stacks)
-    p_php = sub.add_parser("php", help="Inspect shared dockerlab/php images and manage per-project extensions")
+    p_php = _make_sub(sub, "php", color=color)
     php_sub = p_php.add_subparsers(dest="php_action", required=True)
-    p_php_ls = php_sub.add_parser("list", help="List shared dockerlab/php images, versions, hashes, extensions, and bound projects")
+
+    p_php_ls = _make_sub(php_sub, "list", spec_key="php list", color=color)
     p_php_ls.set_defaults(func=commands.cmd_php_list)
-    p_php_en = php_sub.add_parser("enable", help="Enable an extension in a project's dockerlab.yml (no per-project image rebuild)")
-    p_php_en.add_argument("ext")
-    p_php_en.add_argument("name")
+
+    p_php_en = _make_sub(php_sub, "enable", spec_key="php enable", color=color)
+    p_php_en.add_argument("ext", help="PHP extension name (e.g., xdebug, redis, imagick)")
+    p_php_en.add_argument("name", help="Registered project name")
     p_php_en.set_defaults(func=commands.cmd_php_enable)
-    p_php_di = php_sub.add_parser("disable", help="Disable an extension in a project's dockerlab.yml")
-    p_php_di.add_argument("ext")
-    p_php_di.add_argument("name")
+
+    p_php_di = _make_sub(php_sub, "disable", spec_key="php disable", color=color)
+    p_php_di.add_argument("ext", help="PHP extension name")
+    p_php_di.add_argument("name", help="Registered project name")
     p_php_di.set_defaults(func=commands.cmd_php_disable)
-    p_php_ck = php_sub.add_parser("check", help="Check a project's declared PHP extensions against the selected image")
-    p_php_ck.add_argument("name")
+
+    p_php_ck = _make_sub(php_sub, "check", spec_key="php check", color=color)
+    p_php_ck.add_argument("name", help="Registered project name")
     p_php_ck.set_defaults(func=commands.cmd_php_check)
 
-    # cleanup (with short alias `clean`)
-    p_cl = sub.add_parser("cleanup", aliases=["clean"], help="Safe cleanup of ephemeral DockerLab resources (dry-run by default)")
-    grp = p_cl.add_mutually_exclusive_group()
-    grp.add_argument("--dry-run", action="store_true", default=True)
-    grp.add_argument("--execute", action="store_true")
-    p_cl.add_argument("--containers", action="store_true")
-    p_cl.add_argument("--networks", action="store_true")
-    p_cl.add_argument("--dangling-images", action="store_true")
-    p_cl.set_defaults(func=commands.cmd_cleanup)
+    cmd_parsers["php"] = p_php
+    cmd_parsers["php list"] = p_php_ls
+    cmd_parsers["php enable"] = p_php_en
+    cmd_parsers["php disable"] = p_php_di
+    cmd_parsers["php check"] = p_php_ck
 
-    return p
+    # cleanup (with short alias `clean`)
+    p_cl = _make_sub(sub, "cleanup", aliases=["clean"], color=color)
+    grp = p_cl.add_mutually_exclusive_group()
+    grp.add_argument("--dry-run", action="store_true", default=True, help="Preview candidates without deleting (default)")
+    grp.add_argument("--execute", action="store_true", help="Actually delete listed ephemeral items")
+    p_cl.add_argument("--containers", action="store_true", help="Target stopped ephemeral managed containers")
+    p_cl.add_argument("--networks", action="store_true", help="Target empty dl-edge-* networks")
+    p_cl.add_argument("--dangling-images", action="store_true", help="Target dangling untagged images")
+    p_cl.set_defaults(func=commands.cmd_cleanup)
+    cmd_parsers["cleanup"] = p_cl
+    cmd_parsers["clean"] = p_cl
+
+    # help
+    p_hl = _make_sub(sub, "help", color=color)
+    p_hl.add_argument("topic", nargs="*", help="Command and optional subcommand (e.g., `infra up`, `php enable`)")
+    cmd_parsers["help"] = p_hl
+
+    # guide
+    p_gd = _make_sub(sub, "guide", color=color)
+    p_gd.add_argument("topic", nargs="?", help="Guide topic or stack name (see `dev guide --list`)")
+    p_gd.add_argument("--list", action="store_true", dest="guide_list", help="List all general and discovered stack topics")
+    p_gd.add_argument("--all", action="store_true", dest="guide_all", help="Print all guides concatenated (friendly for grep)")
+    p_gd.add_argument("--pager", action="store_true", help="Open output in `less -RFX` when attached to a TTY")
+    cmd_parsers["guide"] = p_gd
+
+    # completion
+    p_co = _make_sub(sub, "completion", color=color)
+    p_co.add_argument("shell", choices=["bash", "zsh"], help="Target shell (bash or zsh)")
+    cmd_parsers["completion"] = p_co
+
+    return root, cmd_parsers
 
 
 def main() -> int:
-    parser = build_parser()
-    args = parser.parse_args()
+    # Pre-check --no-color so help output honors it even when placed after subcommand
+    no_color_pre = "--no-color" in sys.argv[1:]
+    color = help_docs.use_color(no_color=no_color_pre)
+    root, cmd_parsers = build_parser(color=color)
+
+    argv = sys.argv[1:]
+    if not argv or argv in (["-h"], ["--help"], ["--no-color", "-h"], ["--no-color", "--help"], ["-h", "--no-color"], ["--help", "--no-color"]):
+        print(help_docs.format_root_help(color=color))
+        return 0
+    if argv in (["-V"], ["--version"], ["--no-color", "-V"], ["--no-color", "--version"]):
+        print(help_docs.format_version())
+        return 0
+
+    args = root.parse_args(argv)
+    eff_color = help_docs.use_color(no_color=no_color_pre or bool(args.no_color))
+
+    if args.show_version:
+        print(help_docs.format_version())
+        return 0
+    if args.show_help or not args.command:
+        print(help_docs.format_root_help(color=eff_color))
+        return 0
+
+    if args.command == "help":
+        tokens = [t.strip() for t in (args.topic or []) if t.strip()]
+        if not tokens:
+            print(help_docs.format_root_help(color=eff_color))
+            return 0
+        key = " ".join(tokens)
+        target = cmd_parsers.get(key)
+        if not target:
+            avail = ", ".join(sorted(k for k in cmd_parsers if " " not in k))
+            print(f"[ERROR] Unknown command '{key}'.\nAvailable commands: {avail}", file=sys.stderr)
+            return 2
+        target.print_help()
+        return 0
+
+    if args.command == "guide":
+        rc, text = help_docs.render_guide(
+            args.topic,
+            list_only=bool(args.guide_list),
+            show_all=bool(args.guide_all),
+            color=eff_color,
+        )
+        if rc != 0:
+            print(text, file=sys.stderr)
+            return rc
+        help_docs.maybe_page(text, use_pager=bool(args.pager))
+        return 0
+
+    if args.command == "completion":
+        if args.shell == "bash":
+            print(completion.render_bash_completion(), end="")
+        else:
+            print(completion.render_zsh_completion(), end="")
+        return 0
+
     try:
         return int(args.func(args) or 0)
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
