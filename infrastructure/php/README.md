@@ -190,7 +190,7 @@ services:
     volumes:
       - ./src:/var/www/html
       # Choose environment config:
-      - /home/alireza/DockerLab/infrastructure/php/config/development.ini:/usr/local/etc/php/conf.d/95-dockerlab-env.ini:ro
+      - ~/DockerLab/infrastructure/php/config/development.ini:/usr/local/etc/php/conf.d/95-dockerlab-env.ini:ro
       # Optional project-specific override:
       - ./docker/php-override.ini:/usr/local/etc/php/conf.d/99-project.ini:ro
     # For Xdebug profiles (default xdebug.mode=off):
@@ -227,7 +227,7 @@ Project YAML config format (`examples/project-config.example.yaml`):
 
 ```yaml
 project:
-  name: lycanstore
+  name: my-site
   type: wordpress
 
 php:

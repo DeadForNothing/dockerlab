@@ -10,7 +10,7 @@ Reusable, standalone Apache 2.4 (`httpd:2.4.72-alpine` -> `dockerlab/apache:stab
 ## Quick Commands
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/apache
+cd ~/DockerLab/infrastructure/apache
 ./scripts/build.sh
 ./scripts/inspect.sh
 ./scripts/test.sh

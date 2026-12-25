@@ -7,7 +7,7 @@ DockerLab یک زیرساخت محلی و ماژولار مبتنی بر Docker 
 ## ساختار پوشه‌ها
 
 ```text
-/home/alireza/DockerLab/
+~/DockerLab/
 ├── AGENTS.md                        # قوانین همکاری Antigravity
 ├── DOCKER_SAFETY.md                 # مرجع اجباری ایمنی Docker
 ├── documentation/                   # این مجموعه مستندات
@@ -38,7 +38,7 @@ DockerLab یک زیرساخت محلی و ماژولار مبتنی بر Docker 
 تمام دستورات PHP از مسیر زیر در WSL اجرا می‌شوند:
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/php
+cd ~/DockerLab/infrastructure/php
 ```
 
 ```bash
@@ -89,7 +89,7 @@ docker rm -f php-demo
 
 ## کار با WSL2 و Docker Desktop
 
-- تمام فایل‌های پروژه داخل فایل‌سیستم لینوکسی WSL (`/home/alireza/DockerLab`) قرار دارند تا سرعت I/O و مجوزهای اجرایی حفظ شوند.
+- تمام فایل‌های پروژه داخل فایل‌سیستم لینوکسی WSL (`~/DockerLab`) قرار دارند تا سرعت I/O و مجوزهای اجرایی حفظ شوند.
 - از ویندوز هم از طریق مسیر `\\wsl.localhost\Ubuntu-24.04\home\alireza\DockerLab` قابل ویرایش است.
 - **نکته حیاتی:** هنگام ویرایش فایل‌های `.sh` و `Dockerfile` از ویندوز، خط‌پایان باید `LF` باقی بماند (نه `CRLF`).
 - اگر هنگام اجرای `wsl` هشدار `localhost proxy configuration` نمایش داده شد، معمولاً مربوط به تنظیمات NAT در WSL است و Docker Build از شبکه داخلی Docker Desktop عبور می‌کند.

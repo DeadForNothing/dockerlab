@@ -14,7 +14,7 @@
 ## مثال‌های ساخت
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/php
+cd ~/DockerLab/infrastructure/php
 ./scripts/build-profile.sh 8.5 redis
 ./scripts/build-profile.sh 8.5 imagick
 ./scripts/build-profile.sh 8.5 redis imagick

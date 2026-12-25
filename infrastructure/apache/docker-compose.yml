@@ -18,7 +18,7 @@ services:
       - ./ssl:/usr/local/apache2/ssl:ro
       # Mount project source directories at the EXACT same path used by PHP-FPM,
       # e.g.:
-      # - /home/alireza/projects/site-a:/var/www/site-a:ro
+      # - ~/Projects/site-a:/var/www/site-a:ro
 
     networks:
       - dockerlab-proxy

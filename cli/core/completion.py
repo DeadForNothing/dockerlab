@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 # Intentionally keep imports lightweight so `dev __complete` stays fast during Tab presses.
-_DOCKERLAB_ROOT = Path(os.environ.get("DOCKERLAB_ROOT", "/home/alireza/DockerLab")).expanduser()
+_DOCKERLAB_ROOT = Path(os.environ.get("DOCKERLAB_ROOT", str(Path(__file__).resolve().parents[2]))).expanduser()
 _DEFAULT_TEMPLATES = _DOCKERLAB_ROOT / "templates"
 _DEFAULT_REGISTRY = Path(os.environ.get("DOCKERLAB_REGISTRY", str(Path.home() / ".dockerlab" / "projects.json"))).expanduser()
 _PHP_EXT_MANIFEST = _DOCKERLAB_ROOT / "infrastructure" / "php" / "manifests" / "extensions.json"

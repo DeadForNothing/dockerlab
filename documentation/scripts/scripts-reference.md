@@ -1,6 +1,6 @@
 # مرجع کامل اسکریپت‌های DockerLab PHP
 
-تمام اسکریپت‌ها در مسیر `/home/alireza/DockerLab/infrastructure/php/scripts/` قرار دارند و فقط به `bash`، `docker` و `python3` وابسته‌اند.
+تمام اسکریپت‌ها در مسیر `~/DockerLab/infrastructure/php/scripts/` قرار دارند و فقط به `bash`، `docker` و `python3` وابسته‌اند.
 
 | اسکریپت | کاربرد | دسته‌بندی |
 | --- | --- | --- |

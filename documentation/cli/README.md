@@ -55,7 +55,7 @@ dev delete <name> --purge-all --confirm <name>
 # ابزارهای روزمره، PHP Runtime و پاک‌سازی امن
 dev logs <name> [service] [--tail 50]
 dev exec <name> <service> -- <cmd...>
-dev run <name> <hook>    # مثلاً در WordPress: dev run lycanstore cron
+dev run <name> <hook>    # مثلاً در WordPress: dev run my-site cron
 dev php list             # جدول Imageهای مشترک dockerlab/php:* + هش + پروژه‌های متصل
 dev php check <name>     # تطابق Extensionهای dockerlab.yml با Image واقعی
 dev php enable <ext> <name>

@@ -22,7 +22,7 @@ services:
   site-a-fpm:
     image: dockerlab/php:8.3-wordpress
     volumes:
-      - /home/alireza/projects/site-a:/var/www/site-a
+      - ~/projects/site-a:/var/www/site-a
     networks:
       - site-a-internal
       - dockerlab-proxy

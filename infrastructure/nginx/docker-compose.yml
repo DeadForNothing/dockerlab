@@ -18,7 +18,7 @@ services:
       - ./ssl:/etc/nginx/ssl:ro
       # Mount project source directories here at the EXACT same path used by PHP-FPM,
       # e.g.:
-      # - /home/alireza/projects/site-a:/var/www/site-a:ro
+      # - ~/Projects/site-a:/var/www/site-a:ro
 
     networks:
       - dockerlab-proxy

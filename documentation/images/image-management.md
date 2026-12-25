@@ -5,7 +5,7 @@
 docker images --filter label=org.dockerlab.managed=true --format 'table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}'
 
 # بررسی کامل یک Image (Label، Hash، PHP، Composer، Extensionها و FPM)
-cd /home/alireza/DockerLab/infrastructure/php
+cd ~/DockerLab/infrastructure/php
 ./scripts/inspect-image.sh 8.5 redis imagick
 ./scripts/inspect-image.sh --image dockerlab/php:8.4-base
 ```

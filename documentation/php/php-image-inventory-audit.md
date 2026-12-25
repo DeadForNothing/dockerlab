@@ -2,7 +2,7 @@
 
 > **نوع گزارش:** Analysis-Only / Strictly Read-Only Audit  
 > **تاریخ بررسی زنده:** `2026-12-25`  
-> **دامنه:** تمام Imageهای PHP موجود در Docker Engine روی محیط فعلی (`/home/alireza/DockerLab`)  
+> **دامنه:** تمام Imageهای PHP موجود در Docker Engine روی محیط فعلی (`~/DockerLab`)  
 > **تأیید ایمنی:** در طول این ممیزی **هیچ Image، Tag، Container، Network، Volume، Dockerfile، Manifest یا اسکریپتی** حذف، بازسازی، ویرایش یا تغییر نام داده نشد. تست‌های Runtime فقط با کانتینرهای موقت `--rm` و بدون Mount داده ماندگار اجرا شدند.
 
 ---
@@ -196,7 +196,7 @@ PHP Version (8.3 / 8.4 / 8.5)
 
 ## 11. ارجاعات در Compose، اسکریپت‌ها و فایل‌های پروژه
 
-نتیجه اسکن واقعی کل `/home/alireza/DockerLab` (غیر از `documentation/`):
+نتیجه اسکن واقعی کل `~/DockerLab` (غیر از `documentation/`):
 - `infrastructure/php/manifests/versions.json`: ارجاع به `php:8.3-fpm-bookworm`، `php:8.4-fpm-bookworm` و `php:8.5-fpm-bookworm`.
 - `infrastructure/php/Dockerfile.profile`: پیش‌فرض `ARG BASE_IMAGE=dockerlab/php:8.4-base`.
 - `infrastructure/nginx/scripts/test.sh`: استفاده از `dockerlab/php:8.3-base`، `8.5-base`، `8.4-full` و `8.4-{base,wordpress,redis,imagick,development,full}`.

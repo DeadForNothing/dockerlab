@@ -15,7 +15,7 @@
 1. نصب `mkcert` روی ویندوز (مثلاً `winget install FiloSottile.mkcert`) و اجرای اختیاری `mkcert -install` با تأیید خودتان.
 2. تولید گواهی برای دامنه محلی داخل پوشه `infrastructure/nginx/ssl/` (این پوشه در `.gitignore` است):
    ```powershell
-   mkcert -cert-file lycanstore.pem -key-file lycanstore-key.pem lycanstore.local "*.lycanstore.local"
+   mkcert -cert-file my-site.pem -key-file my-site-key.pem my-site.local "*.my-site.local"
    ```
 3. کلید خصوصی (`*-key.pem`) **هرگز** نباید در Git یا داخل Docker Image قرار بگیرد (فقط `:ro` مانت شود).
 4. در Virtual Host پروژه، خطوط `listen 443 ssl;`, `ssl_certificate`, `ssl_certificate_key` و `include /etc/nginx/dockerlab/snippets/ssl-params.conf;` را از حالت کامنت خارج کنید.

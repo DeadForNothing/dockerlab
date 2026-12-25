@@ -3,7 +3,7 @@
 قبل از هرگونه پاک‌سازی، [DOCKER_SAFETY.md](../../DOCKER_SAFETY.md) را رعایت کنید.
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/php
+cd ~/DockerLab/infrastructure/php
 
 # 1. گزارش کامل Dry Run (پیش‌فرض — هیچ چیزی حذف نمی‌شود)
 ./scripts/clean.sh

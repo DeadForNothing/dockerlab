@@ -101,7 +101,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "adds it to ~/.dockerlab/projects.json without modifying files or containers."
         ),
         "examples": [
-            "dev register ~/Projects/wordpress/lycanstore",
+            "dev register ~/Projects/wordpress/my-site",
             "dev register .",
         ],
         "see_also": ["dev list", "dev status", "dev sync"],
@@ -213,7 +213,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         ),
         "examples": [
             "dev status",
-            "dev status lycanstore",
+            "dev status my-site",
         ],
         "see_also": ["dev list", "dev logs"],
     },
@@ -223,7 +223,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "examples": [
             "dev logs my-app",
             "dev logs my-app app --tail 100",
-            "dev logs lycanstore nginx --tail 30",
+            "dev logs my-site nginx --tail 30",
         ],
         "see_also": ["dev status", "dev exec"],
     },
@@ -231,7 +231,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "summary": "Execute a command inside a running project container",
         "description": "Runs a non-interactive command (`compose exec -T`) inside the specified service.",
         "examples": [
-            "dev exec lycanstore php -- php -v",
+            "dev exec my-site php -- php -v",
             "dev exec my-api app -- ls -la",
         ],
         "see_also": ["dev run", "dev logs"],
@@ -240,7 +240,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "summary": "Run an adapter-defined hook for a project",
         "description": "Invokes a hook declared in the project's templates/<stack>/adapter.json manifest.",
         "examples": [
-            "dev run lycanstore cron",
+            "dev run my-site cron",
             "dev run my-laravel migrate",
             "dev run my-rust clean-target",
         ],
@@ -300,9 +300,9 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "description": "Works across any PHP-based stack without creating per-project PHP images.",
         "examples": [
             "dev php list",
-            "dev php check lycanstore",
-            "dev php enable xdebug lycanstore",
-            "dev php disable xdebug lycanstore",
+            "dev php check my-site",
+            "dev php enable xdebug my-site",
+            "dev php disable xdebug my-site",
         ],
         "see_also": ["dev guide php"],
     },
@@ -318,7 +318,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "summary": "Enable an extension in a project's dockerlab.yml",
         "description": "Verifies the extension exists in the shared image before updating dockerlab.yml and syncing .env.",
         "examples": [
-            "dev php enable xdebug lycanstore",
+            "dev php enable xdebug my-site",
             "dev php enable redis my-laravel",
         ],
         "see_also": ["dev php disable", "dev php check", "dev guide php"],
@@ -327,7 +327,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "summary": "Disable an extension in a project's dockerlab.yml",
         "description": "Removes the extension from dockerlab.yml (setting XDEBUG_MODE=off for xdebug) and syncs .env.",
         "examples": [
-            "dev php disable xdebug lycanstore",
+            "dev php disable xdebug my-site",
         ],
         "see_also": ["dev php enable", "dev restart", "dev guide php"],
     },
@@ -335,7 +335,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "summary": "Check a project's declared PHP extensions against the selected image",
         "description": "Compares runtimes.php.extensions in dockerlab.yml against live `php -m` output from the project's image.",
         "examples": [
-            "dev php check lycanstore",
+            "dev php check my-site",
         ],
         "see_also": ["dev php list", "dev guide php"],
     },

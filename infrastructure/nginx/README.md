@@ -10,7 +10,7 @@ Reusable, standalone Nginx (`1.30.9-alpine` -> `dockerlab/nginx:stable`) web ser
 ## Quick Commands
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/nginx
+cd ~/DockerLab/infrastructure/nginx
 ./scripts/build.sh
 ./scripts/test.sh
 ./scripts/inspect.sh

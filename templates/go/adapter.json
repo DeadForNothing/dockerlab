@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "stack": "go",
-  "description": "Modular Go (net/http, Gin, Fiber, Echo on golang:1.27.5-alpine — template ready)",
+  "description": "Modular Go (net/http, Gin, Fiber, Echo on golang:1.27.5-alpine)",
   "projects_dir": "~/Projects/other",
   "compose_file": "compose.yml",
   "config_file": "dockerlab.yml",

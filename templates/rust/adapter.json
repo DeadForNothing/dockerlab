@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "stack": "rust",
-  "description": "Modular Rust (std/Axum/Actix/Worker on rust:1.100.1-bookworm — template ready)",
+  "description": "Modular Rust (std/Axum/Actix/Worker on rust:1.100.1-bookworm)",
   "projects_dir": "~/Projects/other",
   "compose_file": "compose.yml",
   "config_file": "dockerlab.yml",

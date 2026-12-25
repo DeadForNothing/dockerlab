@@ -1,6 +1,6 @@
 # مرجع اسکریپت‌های مدیریت Apache
 
-مسیر: `/home/alireza/DockerLab/infrastructure/apache/scripts/`
+مسیر: `~/DockerLab/infrastructure/apache/scripts/`
 
 | اسکریپت | کاربرد | نوع |
 | --- | --- | --- |

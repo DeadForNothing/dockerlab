@@ -134,7 +134,7 @@ PHP_IMAGE="$(./infrastructure/php/scripts/build-profile.sh --print-image --confi
 
 ## 7. WSL / Windows Considerations
 
-- Project files live inside WSL (`Ubuntu-24.04`) at `/home/alireza/DockerLab/infrastructure/php`.
+- Project files live inside WSL (`Ubuntu-24.04`) at `~/DockerLab/infrastructure/php`.
 - All scripts, Dockerfiles, manifests, and configs must use LF line endings and executable bits on `.sh` files.
 - Scripts use only standard `bash`, `docker`, and `python3` (no `jq` dependency).
 

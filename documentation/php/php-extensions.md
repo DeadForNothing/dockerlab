@@ -16,7 +16,7 @@
 ## مشاهده فهرست واقعی از CLI
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/php
+cd ~/DockerLab/infrastructure/php
 ./scripts/list-extensions.sh
 ```
 

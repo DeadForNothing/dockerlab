@@ -13,7 +13,7 @@ services:
     volumes:
       - ./src:/var/www/html
       # انتخاب محیط development یا production:
-      - /home/alireza/DockerLab/infrastructure/php/config/development.ini:/usr/local/etc/php/conf.d/95-dockerlab-env.ini:ro
+      - ~/DockerLab/infrastructure/php/config/development.ini:/usr/local/etc/php/conf.d/95-dockerlab-env.ini:ro
       # Override اختصاصی پروژه (اختیاری):
       - ./php-override.ini:/usr/local/etc/php/conf.d/99-project.ini:ro
     environment:

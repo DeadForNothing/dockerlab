@@ -1,6 +1,6 @@
 # راهنمای همکاری Antigravity با پروژه DockerLab (`AGENTS.md`)
 
-این فایل مرجع اجباری Antigravity و هر دستیار هوش مصنوعی هنگام کار روی `/home/alireza/DockerLab` است.
+این فایل مرجع اجباری Antigravity و هر دستیار هوش مصنوعی هنگام کار روی `~/DockerLab` است.
 همچنین قوانین کامل ایمنی در [DOCKER_SAFETY.md](./DOCKER_SAFETY.md) قرار دارند.
 
 ---
@@ -53,7 +53,7 @@ wp-lab_db_data
 
 ## قراردادهای توسعه در DockerLab
 
-- فایل‌های پروژه داخل WSL (`Ubuntu-24.04`) در مسیر `/home/alireza/DockerLab` قرار دارند.
+- فایل‌های پروژه داخل WSL (`Ubuntu-24.04`) در مسیر `~/DockerLab` قرار دارند.
 - تمام اسکریپت‌های `.sh` و Dockerfileها باید با خط‌پایان `LF` ذخیره شوند و مجوز اجرا (`chmod +x`) داشته باشند.
 - قبل از ادعای صحت هر تغییر، تست واقعی در Container اجرا کن.
 - سراغ پروژه‌های واقعی، Nginx، Apache، Laravel، WordPress جدید یا CLI `dev` نرو مگر اینکه صریحاً درخواست شده باشد.

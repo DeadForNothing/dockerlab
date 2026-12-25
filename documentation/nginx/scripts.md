@@ -1,6 +1,6 @@
 # مرجع اسکریپت‌های مدیریت Nginx
 
-مسیر: `/home/alireza/DockerLab/infrastructure/nginx/scripts/`
+مسیر: `~/DockerLab/infrastructure/nginx/scripts/`
 
 | اسکریپت | کاربرد | نوع |
 | --- | --- | --- |
@@ -12,7 +12,7 @@
 ## نمونه‌ها
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/nginx
+cd ~/DockerLab/infrastructure/nginx
 ./scripts/build.sh
 ./scripts/inspect.sh
 ./scripts/inspect.sh --full-config

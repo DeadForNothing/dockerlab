@@ -3,7 +3,7 @@
 ## ساخت Image
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/apache
+cd ~/DockerLab/infrastructure/apache
 ./scripts/build.sh
 ```
 

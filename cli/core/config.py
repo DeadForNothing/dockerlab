@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-DOCKERLAB_ROOT = Path(os.environ.get("DOCKERLAB_ROOT", "/home/alireza/DockerLab")).expanduser()
+DOCKERLAB_ROOT = Path(os.environ.get("DOCKERLAB_ROOT", str(Path(__file__).resolve().parents[2]))).expanduser()
 INFRA_DIR = DOCKERLAB_ROOT / "infrastructure"
 INFRA_COMPOSE = INFRA_DIR / "compose.yml"
 INFRA_ENV = INFRA_DIR / ".env"
@@ -164,7 +164,7 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
             key = "mariadb" if sname == "database" else sname
             services[key] = dict(smeta)
 
-    # Database engine resolution (backward-compatible with legacy dockerlab.yml like lycanstore)
+    # Database engine resolution (backward-compatible with earlier v1 dockerlab.yml schemas)
     db_cfg = cfg.get("database") if isinstance(cfg.get("database"), dict) else {}
     raw_engine = str(db_cfg.get("engine") or "").strip().lower()
     if raw_engine in {"mariadb", "postgres", "none"}:

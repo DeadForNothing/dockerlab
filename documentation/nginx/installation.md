@@ -8,7 +8,7 @@
 ## 1. ساخت Image
 
 ```bash
-cd /home/alireza/DockerLab/infrastructure/nginx
+cd ~/DockerLab/infrastructure/nginx
 ./scripts/build.sh
 ```
 

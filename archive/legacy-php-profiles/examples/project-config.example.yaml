@@ -5,7 +5,7 @@
 #   ./scripts/build-profile.sh --config examples/project-config.example.yaml
 
 project:
-  name: lycanstore
+  name: my-site
   type: wordpress
 
 php:

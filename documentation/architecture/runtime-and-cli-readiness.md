@@ -2,7 +2,7 @@
 
 > **نوع سند:** Architecture Decisions & Verified Runtime Status (**اجرا و تأییدشده برای PHP 8.3، 8.4 و 8.5 + Nginx و Apache**)  
 > **تاریخ به‌روزرسانی:** `2026-12-25`  
-> **ریشه پروژه:** `/home/alireza/DockerLab`  
+> **ریشه پروژه:** `~/DockerLab`  
 > **الگوی معماری:** **Canonical Shared Runtime Image + Runtime Config Override**  
 > **اصل محوری:** رشد تعداد پروژه‌های بایگانی‌شده (ده‌ها یا صدها پروژه) **هرگز** نباید باعث رشد تعداد Imageهای دائمی، Containerهای متوقف یا Networkهای بلااستفاده شود.
 
@@ -155,9 +155,9 @@ stateDiagram-v2
 schema_version: 1
 
 project:
-  name: lycanstore
+  name: my-site
   type: wordpress            # wordpress | php | static | proxy
-  domain: lycanstore.test
+  domain: my-site.test
   root: ./src
 
 php:
@@ -180,7 +180,7 @@ services:
     mode: shared             # shared (default) | dedicated (override only if needed)
     engine: mariadb
     version: "11.8"
-    name: lycanstore_db
+    name: my_site_db
     env_ref: DB_PASSWORD     # reference to local .env — NEVER raw secret in Git
   redis:
     enabled: true
