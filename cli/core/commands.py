@@ -29,10 +29,14 @@ from .docker_ops import (
     infra_down_safe,
     infra_status,
     inspect_compose_containers,
+    list_active_services_for_profile,
     list_cleanup_candidates,
+    list_project_containers_by_label,
     project_compose_cmd,
+    project_compose_cmd_all_profiles,
     restore_database_gz,
     run_cmd,
+    verify_project_torn_down,
     wait_for_http,
 )
 from .registry import (
@@ -60,6 +64,10 @@ def _require_registered(name: str) -> tuple[dict[str, Any], Path, dict[str, Any]
     return entry, proj_path, adapter, norm
 
 
+def _default_compose_project_name(project_name: str) -> str:
+    return project_name if project_name.startswith("dl-") else f"dl-{project_name}"
+
+
 def _sync_project_env(
     project_path: Path,
     adapter: dict[str, Any],
@@ -83,7 +91,7 @@ def _sync_project_env(
     values = dict(existing)
     name = norm["name"]
     values["PROJECT_NAME"] = name
-    values.setdefault("COMPOSE_PROJECT_NAME", f"dl-{name}")
+    values.setdefault("COMPOSE_PROJECT_NAME", _default_compose_project_name(name))
     values["HOST_UID"] = existing.get("HOST_UID") or str(os.getuid())
     values["HOST_GID"] = existing.get("HOST_GID") or str(os.getgid())
 
@@ -522,10 +530,9 @@ def cmd_start(args: Any) -> int:
 
 
 def cmd_stop(args: Any) -> int:
-    entry, proj_path, _, _ = _require_registered(args.name)
-    env = read_env_file(proj_path / ".env")
-    profile = env.get("COMPOSE_PROFILES") or None
-    run_cmd(project_compose_cmd(proj_path, profile, ["stop"]), cwd=proj_path)
+    entry, proj_path, adapter, _ = _require_registered(args.name)
+    extra_p = adapter.get("allowed_webservers") or []
+    run_cmd(project_compose_cmd_all_profiles(proj_path, ["stop"], extra_profiles=extra_p), cwd=proj_path)
     entry["state"] = "stopped"
     upsert_project(entry)
     print(f"[OK] Stopped '{args.name}' (containers and volumes preserved for fast start).")
@@ -534,22 +541,37 @@ def cmd_stop(args: Any) -> int:
 
 def cmd_restart(args: Any) -> int:
     entry, proj_path, adapter, norm = _require_registered(args.name)
+    old_env = read_env_file(proj_path / ".env")
+    old_profile = (old_env.get("COMPOSE_PROFILES") or "").strip()
+    old_compose_project = old_env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
+
     ports = dict(entry.get("ports") or {})
     env = _sync_project_env(proj_path, adapter, norm, ports)
-    profile = env.get("COMPOSE_PROFILES") or None
-    run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d", "--force-recreate"]), cwd=proj_path)
+    new_profile = (env.get("COMPOSE_PROFILES") or "").strip()
+    profile = new_profile or None
+
+    # Tear down stale/disabled-profile containers cleanly even if `dev sync` already updated .env (never pass -v)
+    existing_containers = list_project_containers_by_label(old_compose_project)
+    existing_services = {c["service"] for c in existing_containers if c.get("service")}
+    target_services = list_active_services_for_profile(proj_path, profile)
+    has_stale_service = bool(target_services and (existing_services - target_services))
+    if old_profile != new_profile or has_stale_service:
+        extra_p = [p for p in [old_profile, *(adapter.get("allowed_webservers") or [])] if p]
+        run_cmd(project_compose_cmd_all_profiles(proj_path, ["down", "--remove-orphans"], extra_profiles=extra_p), cwd=proj_path)
+    run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d", "--force-recreate", "--remove-orphans"]), cwd=proj_path)
     entry["ports"] = ports
     entry["state"] = "running"
     entry["last_started_at"] = utc_now()
     upsert_project(entry)
-    print(f"[OK] Restarted/recreated '{args.name}' cleanly.")
+    print(f"[OK] Restarted/recreated '{args.name}' cleanly (profile={new_profile or 'none'}).")
     return 0
 
 
 def cmd_archive(args: Any) -> int:
     entry, proj_path, adapter, norm = _require_registered(args.name)
     env = read_env_file(proj_path / ".env")
-    profile = env.get("COMPOSE_PROFILES") or None
+    compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
+    edge_network = f"dl-edge-{args.name}"
     archive_dir = proj_path / ".dockerlab" / "archives"
     archive_dir.mkdir(parents=True, exist_ok=True)
     dump_file: str | None = None
@@ -564,8 +586,10 @@ def cmd_archive(args: Any) -> int:
         dump_file = str(out_path)
         print(f"[OK] Database dumped to {out_path} (mode 0600, {out_path.stat().st_size} bytes).")
 
-    # Remove ephemeral containers & empty edge network (NEVER pass -v!)
-    run_cmd(project_compose_cmd(proj_path, profile, ["down"]), cwd=proj_path)
+    # Remove ephemeral containers across ALL profiles & empty edge network (NEVER pass -v!)
+    extra_p = [p for p in [env.get("COMPOSE_PROFILES", ""), *(adapter.get("allowed_webservers") or [])] if p]
+    run_cmd(project_compose_cmd_all_profiles(proj_path, ["down", "--remove-orphans"], extra_profiles=extra_p), cwd=proj_path)
+    verify_project_torn_down(compose_project, edge_network)
 
     meta = {
         "name": args.name,
@@ -583,7 +607,7 @@ def cmd_archive(args: Any) -> int:
     entry["state"] = "archived"
     entry["archived_at"] = meta["archived_at"]
     upsert_project(entry)
-    print(f"[OK] Archived '{args.name}' (containers/edge network removed; source, dockerlab.yml, and volumes preserved).")
+    print(f"[OK] Archived '{args.name}' (verified 0 containers and edge network '{edge_network}' removed; source, dockerlab.yml, and volumes preserved).")
     return 0
 
 
@@ -617,21 +641,25 @@ def cmd_restore(args: Any) -> int:
 
 
 def cmd_delete(args: Any) -> int:
-    entry, proj_path, _, _ = _require_registered(args.name)
+    entry, proj_path, adapter, _ = _require_registered(args.name)
     if args.confirm != args.name:
         raise ValueError(f"Explicit confirmation required: pass --confirm {args.name}")
     env = read_env_file(proj_path / ".env")
-    profile = env.get("COMPOSE_PROFILES") or None
+    compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
+    edge_network = f"dl-edge-{args.name}"
+    extra_p = [p for p in [env.get("COMPOSE_PROFILES", ""), *(adapter.get("allowed_webservers") or [])] if p]
 
     if args.runtime_only:
-        run_cmd(project_compose_cmd(proj_path, profile, ["down"]), cwd=proj_path, check=False)
+        run_cmd(project_compose_cmd_all_profiles(proj_path, ["down", "--remove-orphans"], extra_profiles=extra_p), cwd=proj_path)
+        verify_project_torn_down(compose_project, edge_network)
         entry["state"] = "configured"
         upsert_project(entry)
         print(f"[OK] Deleted runtime containers/edge network for '{args.name}' (source, DB, and registry entry preserved).")
         return 0
 
     if args.purge_all:
-        run_cmd(project_compose_cmd(proj_path, profile, ["down"]), cwd=proj_path, check=False)
+        run_cmd(project_compose_cmd_all_profiles(proj_path, ["down", "--remove-orphans"], extra_profiles=extra_p), cwd=proj_path)
+        verify_project_torn_down(compose_project, edge_network)
         shutil.rmtree(proj_path, ignore_errors=False)
         remove_project(args.name)
         print(f"[OK] Removed runtime, directory ({proj_path}), and registry entry for '{args.name}'. Shared DB volumes were NOT deleted.")

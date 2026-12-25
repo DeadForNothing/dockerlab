@@ -163,7 +163,9 @@ def restore_database_gz(db_name: str, dump_path: Path) -> None:
         for chunk in iter(lambda: gz_fh.read(65536), b""):
             proc.stdin.write(chunk)
     proc.stdin.close()
-    _, stderr = proc.communicate()
+    assert proc.stderr is not None
+    stderr = proc.stderr.read()
+    proc.wait()
     if proc.returncode != 0:
         raise RuntimeError(f"mariadb restore failed ({proc.returncode}): {stderr.decode(errors='replace').strip()}")
 
@@ -171,9 +173,96 @@ def restore_database_gz(db_name: str, dump_path: Path) -> None:
 def project_compose_cmd(project_path: Path, profile: str | None, args: list[str]) -> list[str]:
     cmd = ["docker", "compose", "-f", str(project_path / "compose.yml"), "--env-file", str(project_path / ".env")]
     if profile and profile != "none":
-        cmd.extend(["--profile", profile])
+        for p in [x.strip() for x in profile.split(",") if x.strip()]:
+            cmd.extend(["--profile", p])
     cmd.extend(args)
     return cmd
+
+
+def list_compose_profiles(project_path: Path, fallback_profiles: list[str] | None = None) -> list[str]:
+    """Discover all Compose profiles dynamically (stack-agnostic: nginx, apache, vite, queue, worker, etc.)."""
+    found: list[str] = []
+    seen: set[str] = set()
+    res = run_cmd(
+        ["docker", "compose", "-f", str(project_path / "compose.yml"), "--env-file", str(project_path / ".env"), "config", "--profiles"],
+        cwd=project_path,
+        capture=True,
+        check=False,
+    )
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            p = line.strip()
+            if p and p not in seen:
+                found.append(p)
+                seen.add(p)
+    for p in fallback_profiles or []:
+        if p and p != "none" and p not in seen:
+            found.append(p)
+            seen.add(p)
+    return found
+
+
+def project_compose_cmd_all_profiles(
+    project_path: Path,
+    args: list[str],
+    extra_profiles: list[str] | None = None,
+) -> list[str]:
+    cmd = ["docker", "compose", "-f", str(project_path / "compose.yml"), "--env-file", str(project_path / ".env")]
+    for p in list_compose_profiles(project_path, fallback_profiles=extra_profiles):
+        cmd.extend(["--profile", p])
+    cmd.extend(args)
+    return cmd
+
+
+def list_active_services_for_profile(project_path: Path, profile: str | None) -> set[str]:
+    res = run_cmd(
+        project_compose_cmd(project_path, profile, ["config", "--services"]),
+        cwd=project_path,
+        capture=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return set()
+    return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+
+
+def list_project_containers_by_label(compose_project: str) -> list[dict[str, str]]:
+    res = run_cmd(
+        [
+            "docker", "ps", "-a",
+            "--filter", f"label=com.docker.compose.project={compose_project}",
+            "--format", '{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.service"}}|{{.State}}',
+        ],
+        capture=True,
+        check=False,
+    )
+    out: list[dict[str, str]] = []
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            if not line.strip():
+                continue
+            parts = line.split("|", 3)
+            if len(parts) == 4:
+                out.append({"id": parts[0], "name": parts[1], "service": parts[2], "state": parts[3]})
+    return out
+
+
+def network_exists(network_name: str) -> bool:
+    return run_cmd(["docker", "network", "inspect", network_name], capture=True, check=False).returncode == 0
+
+
+def verify_project_torn_down(compose_project: str, edge_network: str) -> None:
+    """Ensure NO containers or edge network remain after archive/delete (never emit fake [OK])."""
+    leftover = list_project_containers_by_label(compose_project)
+    net_left = network_exists(edge_network)
+    errors: list[str] = []
+    if leftover:
+        names = ", ".join(c["name"] for c in leftover)
+        errors.append(f"remaining container(s): {names}")
+    if net_left:
+        errors.append(f"edge network still exists: {edge_network}")
+    if errors:
+        raise RuntimeError(f"Teardown verification failed for '{compose_project}': " + "; ".join(errors))
 
 
 def check_runtime_extensions(
