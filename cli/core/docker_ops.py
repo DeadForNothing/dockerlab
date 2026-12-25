@@ -501,3 +501,71 @@ def list_cleanup_candidates() -> dict[str, list[dict[str, str]]]:
             dangling.append({"id": iid, "size": size})
 
     return {"containers": containers, "networks": networks, "dangling_images": dangling}
+
+
+def is_legacy_baked_web_project(project_path: Path, service_name: str) -> bool:
+    """Detect older projects whose compose.yml uses baked dockerlab/{nginx,apache}:stable images."""
+    compose_path = project_path / "compose.yml"
+    if not compose_path.is_file():
+        return True
+    res = run_cmd(
+        ["docker", "compose", "-f", str(compose_path), "--env-file", str(project_path / ".env"),
+         "--profile", service_name, "config", "--format", "json"],
+        cwd=project_path,
+        capture=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return True
+    try:
+        cfg = json.loads(res.stdout)
+        svc = (cfg.get("services") or {}).get(service_name) or {}
+        img = str(svc.get("image") or "")
+        if img.startswith("dockerlab/nginx:") or img.startswith("dockerlab/apache:"):
+            return True
+        vols = svc.get("volumes") or []
+        has_base_mount = any(
+            "/infrastructure/" in str(v.get("source") if isinstance(v, dict) else v)
+            for v in vols
+        )
+        return not has_base_mount
+    except Exception:
+        return True
+
+
+def run_web_config_test(
+    project_path: Path,
+    service_name: str,
+    target_image: str,
+    *,
+    edge_network: str | None = None,
+) -> tuple[bool, str]:
+    """Config Test Gate: run `nginx -t` / `httpd -t` in a temp container using exact project mounts."""
+    compose_path = project_path / "compose.yml"
+    env_path = project_path / ".env"
+    res = run_cmd(
+        ["docker", "compose", "-f", str(compose_path), "--env-file", str(env_path),
+         "--profile", service_name, "config", "--format", "json"],
+        cwd=project_path,
+        capture=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return False, f"Failed to render compose config for '{service_name}': {(res.stderr or '').strip()}"
+    cfg = json.loads(res.stdout)
+    svc = (cfg.get("services") or {}).get(service_name) or {}
+    vols = svc.get("volumes") or []
+
+    docker_cmd = ["docker", "run", "--rm"]
+    if edge_network and network_exists(edge_network):
+        docker_cmd.extend(["--network", edge_network])
+    for v in vols:
+        if isinstance(v, dict) and v.get("type") == "bind" and v.get("source") and v.get("target"):
+            mode = ":ro" if v.get("read_only") else ""
+            docker_cmd.extend(["-v", f"{v['source']}:{v['target']}{mode}"])
+    test_cmd = ["nginx", "-t"] if service_name == "nginx" else ["httpd", "-t"]
+    docker_cmd.extend([target_image, *test_cmd])
+
+    tres = run_cmd(docker_cmd, cwd=project_path, capture=True, check=False)
+    output = ((tres.stdout or "") + "\n" + (tres.stderr or "")).strip()
+    return (tres.returncode == 0), output

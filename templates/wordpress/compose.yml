@@ -56,7 +56,7 @@ services:
       dockerlab-services: {}
 
   nginx:
-    image: dockerlab/nginx:stable
+    image: ${WEB_IMAGE_NGINX:-nginx:1.30.9-alpine}
     profiles: ["nginx"]
     restart: unless-stopped
     depends_on:
@@ -70,6 +70,14 @@ services:
       - "127.0.0.1:${APP_PORT:-8081}:80"
     volumes:
       - ./src:/var/www/html:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/config/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/config/mime.types:/etc/nginx/mime.types:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/config/security.conf:/etc/nginx/dockerlab/config/security.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/config/gzip.conf:/etc/nginx/dockerlab/config/gzip.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/config/fastcgi.conf:/etc/nginx/dockerlab/config/fastcgi.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/config/proxy.conf:/etc/nginx/dockerlab/config/proxy.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/snippets:/etc/nginx/dockerlab/snippets:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/nginx/conf.d:/etc/nginx/conf.d:ro
       - ./config/nginx-site.conf:/etc/nginx/sites/project.conf:ro
     # Strictly isolated to this project's edge network (NO access to dockerlab-services)
     networks:
@@ -82,7 +90,7 @@ services:
       start_period: 5s
 
   apache:
-    image: dockerlab/apache:stable
+    image: ${WEB_IMAGE_APACHE:-httpd:2.4.72-alpine}
     profiles: ["apache"]
     restart: unless-stopped
     depends_on:
@@ -96,6 +104,18 @@ services:
       - "127.0.0.1:${APP_PORT:-8081}:80"
     volumes:
       - ./src:/var/www/html:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/httpd.conf:/usr/local/apache2/conf/httpd.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/modules:/usr/local/apache2/conf/dockerlab/modules:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/ports.conf:/usr/local/apache2/conf/dockerlab/config/ports.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/mpm.conf:/usr/local/apache2/conf/dockerlab/config/mpm.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/logging.conf:/usr/local/apache2/conf/dockerlab/config/logging.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/security.conf:/usr/local/apache2/conf/dockerlab/config/security.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/headers.conf:/usr/local/apache2/conf/dockerlab/config/headers.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/compression.conf:/usr/local/apache2/conf/dockerlab/config/compression.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/config/ssl.conf:/usr/local/apache2/conf/dockerlab/config/ssl.conf:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/snippets:/usr/local/apache2/conf/dockerlab/snippets:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/conf.d:/usr/local/apache2/conf/dockerlab/conf.d:ro
+      - ${DOCKERLAB_HOME:-..}/infrastructure/apache/htdocs/healthz:/usr/local/apache2/htdocs/healthz:ro
       - ./config/apache-site.conf:/usr/local/apache2/conf/dockerlab/sites/project.conf:ro
     # Strictly isolated to this project's edge network (NO access to dockerlab-services)
     networks:

@@ -13,6 +13,8 @@ _DOCKERLAB_ROOT = Path(os.environ.get("DOCKERLAB_ROOT", str(Path(__file__).resol
 _DEFAULT_TEMPLATES = _DOCKERLAB_ROOT / "templates"
 _DEFAULT_REGISTRY = Path(os.environ.get("DOCKERLAB_REGISTRY", str(Path.home() / ".dockerlab" / "projects.json"))).expanduser()
 _PHP_EXT_MANIFEST = _DOCKERLAB_ROOT / "infrastructure" / "php" / "manifests" / "extensions.json"
+_IMAGE_POLICY_PATH = _DOCKERLAB_ROOT / "infrastructure" / "image-policy.json"
+_TAGS_CACHE_DIR = Path(os.environ.get("DOCKERLAB_CACHE_DIR", str(Path.home() / ".dockerlab" / "cache" / "tags"))).expanduser()
 
 GLOBAL_FLAGS = ["-h", "--help", "-V", "--version", "--no-color"]
 REPEATABLE_FLAGS = {"--extra-port"}
@@ -20,7 +22,7 @@ REPEATABLE_FLAGS = {"--extra-port"}
 # Exact implemented flags per command/subcommand (kept strictly aligned with cli/dev).
 COMMAND_FLAGS: dict[str, list[str]] = {
     "create": [
-        "--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web",
+        "--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--web-tag",
         "--db", "--database", "--mode", "--tools", "--no-start", "--dry-run", "-h", "--help",
     ],
     "register": ["-h", "--help"],
@@ -40,6 +42,11 @@ COMMAND_FLAGS: dict[str, list[str]] = {
     "service list": ["-h", "--help"],
     "service add": ["-h", "--help"],
     "service remove": ["--force", "-h", "--help"],
+    "images": ["-h", "--help"],
+    "images tags": ["--refresh", "--limit", "--json", "-h", "--help"],
+    "web": ["-h", "--help"],
+    "web switch": ["--tag", "-h", "--help"],
+    "upgrade": ["--tag", "-h", "--help"],
     "list": ["--state", "--stack", "-h", "--help"],
     "status": ["-h", "--help"],
     "logs": ["--tail", "-h", "--help"],
@@ -64,6 +71,8 @@ COMMAND_FLAGS: dict[str, list[str]] = {
 
 SUBCOMMANDS: dict[str, list[str]] = {
     "infra": ["up", "down", "status"],
+    "images": ["tags"],
+    "web": ["switch"],
     "php": ["list", "enable", "disable", "check"],
     "snapshot": ["create", "list", "restore", "delete"],
     "service": ["list", "add", "remove"],
@@ -152,6 +161,45 @@ def _load_snapshot_ids(entry: dict[str, Any]) -> list[str]:
     except Exception:
         return []
     return sorted(ids, reverse=True)
+
+
+def _load_policy_services() -> list[str]:
+    if not _IMAGE_POLICY_PATH.is_file():
+        return []
+    try:
+        data = json.loads(_IMAGE_POLICY_PATH.read_text(encoding="utf-8"))
+        return sorted(str(k) for k in (data.get("services") or {}).keys())
+    except Exception:
+        return []
+
+
+def _load_cached_tags(service: str) -> list[str]:
+    """Read local tag cache only (zero HTTP, zero Docker)."""
+    cp = _TAGS_CACHE_DIR / f"{service.strip().lower()}.json"
+    if not cp.is_file():
+        return []
+    try:
+        data = json.loads(cp.read_text(encoding="utf-8"))
+        return [str(t["name"] if isinstance(t, dict) else t) for t in (data.get("tags") or []) if t]
+    except Exception:
+        return []
+
+
+def _project_webserver(entry: dict[str, Any]) -> str:
+    cfg_path = Path(str(entry.get("path") or "")) / "dockerlab.yml"
+    if not cfg_path.is_file():
+        return ""
+    try:
+        text = cfg_path.read_text(encoding="utf-8", errors="ignore")
+        m = re.search(r"(?m)^\s*type:\s*(nginx|apache|none)\s*$", text)
+        if m:
+            return m.group(1)
+        m2 = re.search(r"(?m)^webserver:\s*(nginx|apache|none)\s*$", text)
+        if m2:
+            return m2.group(1)
+    except Exception:
+        pass
+    return ""
 
 
 def _load_php_extensions() -> list[str]:
@@ -276,6 +324,10 @@ def _flag_values(cmd: str, flag: str, pos_args: list[str], adapters: dict[str, d
             return [str(v) for v in vers]
         if flag == "--mode":
             return [str(m) for m in (adapter.get("modes") or ["fresh", "empty"])]
+        if flag == "--web-tag":
+            # Determine selected --web or adapter default_webserver
+            ws = str(adapter.get("default_webserver") or "none")
+            return _load_cached_tags(ws) if ws in ("nginx", "apache") else []
     if cmd == "list":
         if flag == "--state":
             return list(_LIST_STATES)
@@ -323,6 +375,31 @@ def complete(words: list[str], cword: int) -> list[str]:
     # Value expected right after a flag
     if prev.startswith("-"):
         adapters = _load_adapters()
+        if cmd == "upgrade" and prev == "--tag":
+            pos_only = [t for t in rest[:-1] if not t.startswith("-")]
+            if pos_only:
+                ent = _load_projects().get(pos_only[0])
+                ws = _project_webserver(ent) if ent else ""
+                if ws in ("nginx", "apache"):
+                    return _filter_prefix(_load_cached_tags(ws), cur)
+            return []
+        if cmd == "web" and rest and rest[0] == "switch" and prev == "--tag":
+            pos_only = [t for t in rest[1:-1] if not t.startswith("-")]
+            if len(pos_only) >= 2 and pos_only[1] in ("nginx", "apache"):
+                return _filter_prefix(_load_cached_tags(pos_only[1]), cur)
+            return []
+        if cmd == "create" and prev == "--web-tag":
+            ws = ""
+            for idx, tok in enumerate(rest[:-1]):
+                if tok == "--web" and idx + 1 < len(rest) - 1:
+                    ws = rest[idx + 1]
+                elif tok.startswith("--web="):
+                    ws = tok.split("=", 1)[1]
+            if not ws:
+                pos_only = [t for t in rest[:-1] if not t.startswith("-")]
+                if pos_only and pos_only[0] in adapters:
+                    ws = str(adapters[pos_only[0]].get("default_webserver") or "")
+            return _filter_prefix(_load_cached_tags(ws), cur) if ws in ("nginx", "apache") else []
         pos_only = [t for t in rest[:-1] if not t.startswith("-")]
         vals = _flag_values(cmd, prev, pos_only, adapters)
         if vals is not None:
@@ -368,6 +445,20 @@ def complete(words: list[str], cword: int) -> list[str]:
                     if ent:
                         return _filter_prefix(_load_snapshot_ids(ent), cur)
                 return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
+        if cmd == "images" and subcmd == "tags":
+            if len(sub_pos) == 0:
+                return _filter_prefix(_load_policy_services(), cur)
+            return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
+        if cmd == "web" and subcmd == "switch":
+            projects = _load_projects()
+            if len(sub_pos) == 0:
+                return _filter_prefix(_ordered_project_names(projects), cur)
+            if len(sub_pos) == 1:
+                ent = projects.get(sub_pos[0])
+                adp = _load_adapters().get(str(ent.get("stack") or "")) if ent else None
+                ws_list = [w for w in ((adp or {}).get("allowed_webservers") or ["nginx", "apache"]) if w != "none"]
+                return _filter_prefix(sorted(ws_list), cur)
+            return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
         if cmd == "service":
             projects = _load_projects()
             if subcmd == "list":
@@ -402,12 +493,33 @@ def complete(words: list[str], cword: int) -> list[str]:
             return _filter_prefix(topics + _filter_flags(["--list", "--all", "--pager"], used), cur)
         return _filter_prefix(_filter_flags(COMMAND_FLAGS["guide"], used), cur)
 
+    # upgrade <project> web --tag <tag>
+    if cmd == "upgrade":
+        if cur.startswith("-"):
+            return _filter_prefix(_filter_flags(COMMAND_FLAGS["upgrade"], used), cur)
+        pos: list[str] = []
+        skip_next = False
+        for t in rest:
+            if skip_next:
+                skip_next = False
+                continue
+            if t == "--tag":
+                skip_next = True
+                continue
+            if not t.startswith("-"):
+                pos.append(t)
+        if len(pos) == 0:
+            return _filter_prefix(_ordered_project_names(_load_projects()), cur)
+        if len(pos) == 1:
+            return _filter_prefix(["web"], cur)
+        return _filter_prefix(_filter_flags(COMMAND_FLAGS["upgrade"], used), cur)
+
     # create <stack> <name> [flags...]
     if cmd == "create":
         adapters = _load_adapters()
         pos = [t for t in rest if not t.startswith("-")]
         # Careful: tokens that are values of value-taking flags shouldn't count as positional args
-        value_flags = {"--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--db", "--database", "--mode"}
+        value_flags = {"--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--web-tag", "--db", "--database", "--mode"}
         clean_pos: list[str] = []
         skip_next = False
         for t in rest:

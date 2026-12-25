@@ -12,7 +12,7 @@ from typing import Any, Callable, TextIO
 from .adapters import discover_adapters
 from .config import DOCKERLAB_ROOT, REGISTRY_PATH
 
-CLI_VERSION = "1.8.0-dev"
+CLI_VERSION = "1.9.0-dev"
 
 # ANSI SGR codes (emitted ONLY when stdout is a TTY and NO_COLOR / --no-color are not set)
 _RESET = "\033[0m"
@@ -68,6 +68,9 @@ ROOT_COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("STACKS, RUNTIME & INFRASTRUCTURE", [
         ("stacks",   "List available stack adapters discovered from templates/"),
         ("infra",    "Manage shared infrastructure (MariaDB, Redis, phpMyAdmin, PostgreSQL)"),
+        ("images",   "Browse cached official Docker Hub tags (image-policy allowlist)"),
+        ("web",      "Switch project webserver (nginx <-> apache) with config test gate"),
+        ("upgrade",  "Upgrade project components safely with rollback (currently: web)"),
         ("php",      "Inspect shared dockerlab/php images and manage project extensions"),
     ]),
     ("MAINTENANCE & HELP", [
@@ -88,7 +91,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "writes mode-0600 .env secrets, runs post_create, registers the project, and starts it."
         ),
         "examples": [
-            "dev create wordpress my-site --web nginx --runtime-version 8.4",
+            "dev create wordpress my-site --web nginx --web-tag 1.30.9-alpine --runtime-version 8.4",
             "dev create wordpress my-site --app-version 6.7.2 --no-start",
             "dev create laravel my-app --db postgres --extra-port vite=5174",
             "dev create go my-api --db postgres --mode fresh",
@@ -381,6 +384,60 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev infra status",
         ],
         "see_also": ["dev infra up", "dev guide db"],
+    },
+    "images": {
+        "summary": "Browse cached official Docker Hub tags (image-policy allowlist)",
+        "description": "Queries pinned official tags allowed by infrastructure/image-policy.json with a 24h local cache (~/.dockerlab/cache/tags/).",
+        "examples": [
+            "dev images tags nginx",
+            "dev images tags nginx --refresh",
+            "dev images tags apache --limit 10 --json",
+        ],
+        "see_also": ["dev upgrade", "dev web switch", "dev guide upgrades"],
+    },
+    "images tags": {
+        "summary": "List allowed official Docker Hub tags for a service (24h cache)",
+        "description": "Reads ~/.dockerlab/cache/tags/<service>.json when fresh, or refreshes from Docker Hub with stale-cache fallback on network error.",
+        "examples": [
+            "dev images tags nginx",
+            "dev images tags nginx --refresh",
+            "dev images tags apache --limit 5",
+        ],
+        "see_also": ["dev upgrade", "dev web switch"],
+    },
+    "web": {
+        "summary": "Switch project webserver (nginx <-> apache) with config test gate",
+        "description": "Runs nginx -t / httpd -t on the target official image, warns about .htaccess rules when switching apache -> nginx, avoids restarting PHP, and rolls back on failure.",
+        "examples": [
+            "dev web switch my-site apache",
+            "dev web switch my-site nginx --tag 1.30.9-alpine",
+        ],
+        "see_also": ["dev upgrade", "dev images tags", "dev guide upgrades"],
+    },
+    "web switch": {
+        "summary": "Switch a project between nginx and apache without restarting PHP",
+        "description": "Validates the target tag against image-policy.json, checks .htaccess parity, runs config test gate, switches only the web container, and rolls back automatically on failure.",
+        "examples": [
+            "dev web switch my-site apache",
+            "dev web switch my-site nginx --tag 1.30.9-alpine",
+        ],
+        "see_also": ["dev upgrade web", "dev images tags", "dev guide profiles"],
+    },
+    "upgrade": {
+        "summary": "Upgrade project components safely with rollback (currently: web)",
+        "description": "Upgrades pinned official images safely with pre-flight checks and automatic rollback (designed for future php component support).",
+        "examples": [
+            "dev upgrade my-site web --tag 1.31.11-alpine",
+        ],
+        "see_also": ["dev images tags", "dev web switch", "dev guide upgrades"],
+    },
+    "upgrade web": {
+        "summary": "Upgrade a project's nginx/apache official image tag safely",
+        "description": "Runs Config Test Gate (nginx -t / httpd -t) first, recreates ONLY the web container (--no-deps, PHP stays up), probes healthcheck, and automatically rolls back on failure.",
+        "examples": [
+            "dev upgrade my-site web --tag 1.31.11-alpine",
+        ],
+        "see_also": ["dev images tags", "dev web switch", "dev guide upgrades"],
     },
     "php": {
         "summary": "Inspect shared dockerlab/php images and manage project extensions",
@@ -762,6 +819,28 @@ Behavior:
 """
 
 
+def _guide_upgrades() -> str:
+    return """# Safe Webserver Upgrades & Switching Guide
+
+New WordPress and Laravel projects mount shared read-only configs from
+`infrastructure/{nginx,apache}/` onto official pinned `nginx:*-alpine` and `httpd:*-alpine` images.
+
+Commands:
+  dev images tags nginx [--refresh]
+  dev images tags apache [--refresh]
+  dev upgrade <project> web --tag <tag>
+  dev web switch <project> <nginx|apache> [--tag <tag>]
+
+Safety guarantees:
+- Only tags matching `infrastructure/image-policy.json` are accepted (never arbitrary image refs).
+- Config Test Gate runs `nginx -t` / `httpd -t` in a temporary container BEFORE touching live state.
+- Only the web container is recreated (`--no-deps`); PHP-FPM keeps running uninterrupted.
+- Automatic rollback restores `dockerlab.yml`, `.env`, and the previous container on failure.
+- Switching `apache -> nginx` warns when active `.htaccess` rules are detected.
+- Legacy projects using baked `dockerlab/{nginx,apache}:stable` images are safely refused.
+"""
+
+
 GENERIC_GUIDES: dict[str, tuple[str, Callable[[], str]]] = {
     "quickstart": ("First project from zero to browser", _guide_quickstart),
     "stacks":     ("Live table of all discovered stack adapters", _guide_stacks),
@@ -769,6 +848,7 @@ GENERIC_GUIDES: dict[str, tuple[str, Callable[[], str]]] = {
     "snapshots":  ("Online MariaDB/PostgreSQL snapshots with SHA-256 verification", _guide_snapshots),
     "services":   ("Adding or removing optional services like Redis safely", _guide_services),
     "profiles":   ("Switching webservers and optional Compose profiles", _guide_profiles),
+    "upgrades":   ("Official web image policy, tag cache, web switch & rollback", _guide_upgrades),
     "lifecycle":  ("stop vs archive vs restore vs delete", _guide_lifecycle),
     "php":        ("Shared dockerlab/php images and extensions", _guide_php),
     "safety":     ("Protected volumes, isolation, and safe cleanup", _guide_safety),

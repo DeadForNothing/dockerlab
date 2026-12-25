@@ -13,6 +13,7 @@ from typing import Any
 
 from .adapters import discover_adapters, get_adapter, run_adapter_hook
 from .config import (
+    DOCKERLAB_ROOT,
     INFRA_ENV,
     generate_secret,
     load_yaml,
@@ -35,6 +36,7 @@ from .docker_ops import (
     infra_down_safe,
     infra_status,
     inspect_compose_containers,
+    is_legacy_baked_web_project,
     list_active_services_for_profile,
     list_cleanup_candidates,
     list_project_containers_by_label,
@@ -42,9 +44,11 @@ from .docker_ops import (
     project_compose_cmd_all_profiles,
     restore_database_gz,
     run_cmd,
+    run_web_config_test,
     verify_project_torn_down,
     wait_for_http,
 )
+from .image_policy import default_image_for, fetch_service_tags, validate_tag
 from .registry import (
     allocate_free_port,
     check_port_available,
@@ -100,6 +104,23 @@ def _sync_project_env(
     values.setdefault("COMPOSE_PROJECT_NAME", _default_compose_project_name(name))
     values["HOST_UID"] = existing.get("HOST_UID") or str(os.getuid())
     values["HOST_GID"] = existing.get("HOST_GID") or str(os.getgid())
+    values["DOCKERLAB_HOME"] = str(DOCKERLAB_ROOT)
+
+    # Official pinned webserver images (used by RO-mounted templates; harmless for legacy/none)
+    allowed_ws = adapter.get("allowed_webservers") or ["none"]
+    if any(w in allowed_ws for w in ("nginx", "apache")):
+        _, def_ng_img = default_image_for("nginx")
+        _, def_ap_img = default_image_for("apache")
+        ws_cur = norm.get("webserver", "none")
+        ws_tag_cur = (norm.get("webserver_tag") or "").strip()
+        if ws_cur == "nginx" and ws_tag_cur:
+            values["WEB_IMAGE_NGINX"] = validate_tag("nginx", ws_tag_cur)
+        else:
+            values["WEB_IMAGE_NGINX"] = existing.get("WEB_IMAGE_NGINX") or def_ng_img
+        if ws_cur == "apache" and ws_tag_cur:
+            values["WEB_IMAGE_APACHE"] = validate_tag("apache", ws_tag_cur)
+        else:
+            values["WEB_IMAGE_APACHE"] = existing.get("WEB_IMAGE_APACHE") or def_ap_img
 
     # Runtime version & xdebug
     rt_name = norm.get("runtime_name")
@@ -396,6 +417,14 @@ def cmd_create(args: Any) -> int:
     if ws not in allowed_ws:
         raise ValueError(f"Unsupported webserver '{ws}' for stack '{args.stack}'. Allowed: {', '.join(allowed_ws)}")
 
+    web_tag = (getattr(args, "web_tag", None) or "").strip()
+    if web_tag:
+        if ws == "none":
+            raise ValueError(f"Stack '{args.stack}' uses webserver=none; --web-tag is not supported.")
+        validate_tag(ws, web_tag)
+    elif ws in ("nginx", "apache"):
+        web_tag, _ = default_image_for(ws)
+
     default_db = str(adapter.get("default_database") or "mariadb").lower()
     allowed_dbs = [str(x).lower() for x in (adapter.get("allowed_databases") or [default_db])]
     db_engine = (args.db or default_db).strip().lower()
@@ -456,6 +485,8 @@ def cmd_create(args: Any) -> int:
         }
         if app_version:
             plan["app_version"] = app_version
+        if web_tag:
+            plan["web_tag"] = web_tag
         print(json.dumps(plan, indent=2))
         return 0
 
@@ -463,10 +494,12 @@ def cmd_create(args: Any) -> int:
     _copy_template(adapter, proj_path)
     cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
     _update_yaml_metadata(cfg_path, args.name, args.stack, rt_name, rt_ver, ws, ports, db_engine=db_engine)
+    raw_after = load_yaml(cfg_path)
     if app_version:
-        raw_after = load_yaml(cfg_path)
         raw_after["app_version"] = app_version
-        save_yaml_atomic(cfg_path, raw_after)
+    if web_tag and ws in ("nginx", "apache"):
+        raw_after["webserver"] = {"type": ws, "tag": web_tag}
+    save_yaml_atomic(cfg_path, raw_after)
     norm = normalize_project_config(load_yaml(cfg_path), adapter)
 
     # Ensure ONLY required shared infra services are up (never recreate healthy unrelated containers)
@@ -1469,4 +1502,231 @@ def cmd_service_remove(args: Any) -> int:
     ports = dict(entry.get("ports") or {})
     _sync_project_env(proj_path, adapter, new_norm, ports)
     print(f"[OK] Disabled 'redis' for '{args.name}' and cleared REDIS_* in .env (shared dockerlab-redis container untouched).")
+    return 0
+
+
+# ---------------- Official Image Policy, Web Switch & Safe Upgrade ----------------
+
+def _age_label(seconds: int) -> str:
+    if seconds < 0:
+        return "unknown"
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    return f"{seconds // 3600}h{(seconds % 3600) // 60}m"
+
+
+def cmd_images_tags(args: Any) -> int:
+    res = fetch_service_tags(args.service, refresh=bool(args.refresh))
+    tags = list(res.get("tags") or [])[: max(1, int(args.limit))]
+    if args.json:
+        out = dict(res)
+        out["tags"] = tags
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+    if res.get("warning"):
+        print(f"[WARN] {res['warning']}", file=sys.stderr)
+    src = f"cache (age {_age_label(int(res.get('age_seconds', -1)))})" if res.get("from_cache") else "docker-hub (refreshed)"
+    if res.get("stale"):
+        src = f"stale cache (age {_age_label(int(res.get('age_seconds', -1)))})"
+    print(f"Service: {res['service']} | Repo: {res['repository']} | Default: {res['default_tag']} | Source: {src}")
+    if not tags:
+        print("(no matching pinned tags found)")
+        return 0
+    print(f"{'TAG':28s} UPDATED")
+    for t in tags:
+        mark = "  (default)" if t["name"] == res["default_tag"] else ""
+        print(f"{t['name']:28s} {t.get('last_updated', '-')}{mark}")
+    return 0
+
+
+def _count_htaccess_rules(path: Path) -> int:
+    if not path.is_file():
+        return 0
+    count = 0
+    for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = raw.strip()
+        if s and not s.startswith("#"):
+            count += 1
+    return count
+
+
+def _probe_project_health(proj_path: Path, adapter: dict[str, Any], ports: dict[str, int]) -> tuple[bool, int | None, str]:
+    hc = adapter.get("healthcheck") or {}
+    primary_port = next((ports[p["name"]] for p in (adapter.get("ports") or []) if p.get("primary") and p["name"] in ports), None)
+    if not primary_port:
+        return True, 200, "no_primary_port"
+    # Probe /healthz on official webservers first (works even before an app like Laravel/WP is installed)
+    probe_path = "/healthz" if (adapter.get("allowed_webservers") and "none" not in (adapter.get("allowed_webservers") or [])) else (hc.get("path") or "/healthz")
+    url = f"http://127.0.0.1:{primary_port}{probe_path}"
+    return wait_for_http(url, [200], retries=25, delay=0.5)
+
+
+def _set_webserver_in_yaml(cfg_path: Path, ws_type: str, ws_tag: str) -> None:
+    raw = load_yaml(cfg_path)
+    raw["webserver"] = {"type": ws_type, "tag": ws_tag}
+    save_yaml_atomic(cfg_path, raw)
+
+
+def _pull_if_missing(image: str) -> None:
+    if run_cmd(["docker", "image", "inspect", image], capture=True, check=False).returncode != 0:
+        print(f"[INFO] Pulling official image '{image}' ...")
+        run_cmd(["docker", "pull", image])
+
+
+def cmd_web_switch(args: Any, _healthcheck_fn: Any = None) -> int:
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    target_ws = args.webserver.strip().lower()
+    allowed_ws = [str(w).lower() for w in (adapter.get("allowed_webservers") or ["none"])]
+    if target_ws not in allowed_ws or target_ws == "none":
+        raise ValueError(f"Unsupported webserver '{target_ws}' for stack '{adapter['stack']}'. Allowed: {', '.join(w for w in allowed_ws if w != 'none') or 'none'}")
+
+    old_ws = (norm.get("webserver") or "none").lower()
+    if is_legacy_baked_web_project(proj_path, old_ws) or is_legacy_baked_web_project(proj_path, target_ws):
+        raise RuntimeError(
+            f"Project '{args.name}' uses a legacy baked webserver image (e.g., dockerlab/{old_ws}:stable) "
+            f"without read-only base config mounts. Legacy projects are never modified automatically."
+        )
+
+    if args.tag:
+        target_image = validate_tag(target_ws, args.tag)
+        target_tag = args.tag.strip()
+    else:
+        target_tag, target_image = default_image_for(target_ws)
+
+    # Read current tag from dockerlab.yml / .env
+    old_env = read_env_file(proj_path / ".env")
+    old_key = "WEB_IMAGE_NGINX" if old_ws == "nginx" else "WEB_IMAGE_APACHE"
+    old_img = old_env.get(old_key) or default_image_for(old_ws)[1]
+    old_tag = norm.get("webserver_tag") or (old_img.split(":", 1)[1] if ":" in old_img else "")
+
+    if old_ws == target_ws and old_tag == target_tag:
+        print(f"[OK] Project '{args.name}' is already running {target_image}.")
+        return 0
+
+    # .htaccess parity hints (purely data-driven from adapter.json)
+    ht_rel = adapter.get("htaccess_path")
+    hints = adapter.get("web_switch_hints") or {}
+    if old_ws == "apache" and target_ws == "nginx":
+        if ht_rel:
+            ht_path = proj_path / ht_rel
+            rules = _count_htaccess_rules(ht_path)
+            if rules > 0:
+                print(f"[WARN] Detected {rules} active rule line(s) in {ht_rel}.", file=sys.stderr)
+        if hints.get("to_nginx"):
+            print(f"[WARN] {hints['to_nginx']}", file=sys.stderr)
+    elif old_ws == "nginx" and target_ws == "apache":
+        if ht_rel and not (proj_path / ht_rel).is_file():
+            print(f"[INFO] {ht_rel} not found yet.")
+        if hints.get("to_apache"):
+            print(f"[HINT] {hints['to_apache']}")
+
+    _pull_if_missing(target_image)
+
+    # Config Test Gate BEFORE touching live project config or containers
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    edge_net = f"dl-edge-{args.name}"
+    ok_cfg, cfg_out = run_web_config_test(proj_path, target_ws, target_image, edge_network=edge_net)
+    if not ok_cfg:
+        raise RuntimeError(f"Config test failed for '{target_image}' (no live changes made):\n{cfg_out}")
+    print(f"[OK] Config test gate passed for {target_image}.")
+
+    # Apply switch (do NOT touch php container!)
+    ports = dict(entry.get("ports") or {})
+    try:
+        _set_webserver_in_yaml(cfg_path, target_ws, target_tag)
+        new_norm = normalize_project_config(load_yaml(cfg_path), adapter)
+        new_env = _sync_project_env(proj_path, adapter, new_norm, ports)
+        new_profile = new_env.get("COMPOSE_PROFILES") or None
+
+        if old_ws != target_ws:
+            run_cmd(project_compose_cmd(proj_path, old_ws, ["stop", old_ws]), cwd=proj_path, check=False)
+            run_cmd(project_compose_cmd(proj_path, old_ws, ["rm", "-f", old_ws]), cwd=proj_path, check=False)
+        run_cmd(project_compose_cmd(proj_path, new_profile, ["up", "-d", "--no-deps", "--force-recreate", target_ws]), cwd=proj_path)
+
+        hc_fn = _healthcheck_fn or _probe_project_health
+        ok_hc, code, msg = hc_fn(proj_path, adapter, ports)
+        if not ok_hc:
+            raise RuntimeError(f"Healthcheck failed after switching to {target_image} (code={code}, {msg}).")
+    except Exception as exc:
+        print(f"[ERROR] Web switch failed ({exc}). Rolling back to {old_ws}:{old_tag} ...", file=sys.stderr)
+        _set_webserver_in_yaml(cfg_path, old_ws, old_tag)
+        rb_norm = normalize_project_config(load_yaml(cfg_path), adapter)
+        rb_env = _sync_project_env(proj_path, adapter, rb_norm, ports)
+        rb_profile = rb_env.get("COMPOSE_PROFILES") or None
+        if target_ws != old_ws:
+            run_cmd(project_compose_cmd(proj_path, target_ws, ["stop", target_ws]), cwd=proj_path, check=False)
+            run_cmd(project_compose_cmd(proj_path, target_ws, ["rm", "-f", target_ws]), cwd=proj_path, check=False)
+        run_cmd(project_compose_cmd(proj_path, rb_profile, ["up", "-d", "--no-deps", "--force-recreate", old_ws]), cwd=proj_path, check=False)
+        ok_rb, rb_code, _ = _probe_project_health(proj_path, adapter, ports)
+        rb_state = f"healthy (HTTP {rb_code})" if ok_rb else f"unhealthy (code={rb_code})"
+        print(f"[ROLLBACK] Restored {old_ws}:{old_tag} -> {rb_state}.", file=sys.stderr)
+        return 1
+
+    print(f"[OK] Switched '{args.name}' from {old_ws}:{old_tag} to {target_ws}:{target_tag} (PHP container untouched, secrets preserved).")
+    return 0
+
+
+def cmd_upgrade_web(args: Any, _healthcheck_fn: Any = None) -> int:
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    ws = (norm.get("webserver") or "none").lower()
+    if ws not in ("nginx", "apache"):
+        raise ValueError(f"Project '{args.name}' does not use nginx/apache (webserver={ws}).")
+
+    if is_legacy_baked_web_project(proj_path, ws):
+        raise RuntimeError(
+            f"Project '{args.name}' uses a legacy baked webserver image (e.g., dockerlab/{ws}:stable) "
+            f"without read-only base config mounts. Legacy projects are never modified automatically."
+        )
+
+    target_image = validate_tag(ws, args.tag)
+    target_tag = args.tag.strip()
+
+    old_env = read_env_file(proj_path / ".env")
+    env_key = "WEB_IMAGE_NGINX" if ws == "nginx" else "WEB_IMAGE_APACHE"
+    old_img = old_env.get(env_key) or default_image_for(ws)[1]
+    old_tag = norm.get("webserver_tag") or (old_img.split(":", 1)[1] if ":" in old_img else "")
+
+    if old_tag == target_tag:
+        print(f"[OK] Project '{args.name}' webserver is already on {target_image} (no changes made).")
+        return 0
+
+    _pull_if_missing(target_image)
+
+    # Config Test Gate BEFORE touching live config or container
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    edge_net = f"dl-edge-{args.name}"
+    ok_cfg, cfg_out = run_web_config_test(proj_path, ws, target_image, edge_network=edge_net)
+    if not ok_cfg:
+        raise RuntimeError(f"Config test failed for '{target_image}' (no live changes made):\n{cfg_out}")
+    print(f"[OK] Config test gate passed for {target_image}.")
+
+    ports = dict(entry.get("ports") or {})
+    try:
+        _set_webserver_in_yaml(cfg_path, ws, target_tag)
+        new_norm = normalize_project_config(load_yaml(cfg_path), adapter)
+        new_env = _sync_project_env(proj_path, adapter, new_norm, ports)
+        new_profile = new_env.get("COMPOSE_PROFILES") or None
+
+        # Recreate ONLY the webserver container — NEVER restart php!
+        run_cmd(project_compose_cmd(proj_path, new_profile, ["up", "-d", "--no-deps", "--force-recreate", ws]), cwd=proj_path)
+
+        hc_fn = _healthcheck_fn or _probe_project_health
+        ok_hc, code, msg = hc_fn(proj_path, adapter, ports)
+        if not ok_hc:
+            raise RuntimeError(f"Healthcheck failed after upgrading to {target_image} (code={code}, {msg}).")
+    except Exception as exc:
+        print(f"[ERROR] Upgrade failed ({exc}). Rolling back to {ws}:{old_tag} ...", file=sys.stderr)
+        _set_webserver_in_yaml(cfg_path, ws, old_tag)
+        rb_norm = normalize_project_config(load_yaml(cfg_path), adapter)
+        rb_env = _sync_project_env(proj_path, adapter, rb_norm, ports)
+        rb_profile = rb_env.get("COMPOSE_PROFILES") or None
+        run_cmd(project_compose_cmd(proj_path, rb_profile, ["up", "-d", "--no-deps", "--force-recreate", ws]), cwd=proj_path, check=False)
+        ok_rb, rb_code, _ = _probe_project_health(proj_path, adapter, ports)
+        rb_state = f"healthy (HTTP {rb_code})" if ok_rb else f"unhealthy (code={rb_code})"
+        print(f"[ROLLBACK] Restored {ws}:{old_tag} -> {rb_state}.", file=sys.stderr)
+        return 1
+
+    print(f"[OK] Upgraded '{args.name}' webserver {ws}: {old_tag} -> {target_tag} (PHP container untouched, secrets preserved).")
     return 0

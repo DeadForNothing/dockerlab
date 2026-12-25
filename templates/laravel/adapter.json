@@ -18,6 +18,11 @@
   },
   "allowed_webservers": ["nginx", "apache"],
   "default_webserver": "nginx",
+  "htaccess_path": "src/public/.htaccess",
+  "web_switch_hints": {
+    "to_nginx": "Nginx ignores .htaccess files. Translate any custom rules from src/public/.htaccess into config/nginx-site.conf.",
+    "to_apache": "Ensure src/public/.htaccess contains Laravel's standard front-controller rewrite rules."
+  },
   "default_database": "mariadb",
   "allowed_databases": ["mariadb", "postgres", "none"],
   "ports": [

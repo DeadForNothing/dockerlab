@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "description": "Allowlist of official Docker Hub repositories and pinned tag policies for DockerLab services.",
+  "cache_ttl_seconds": 86400,
+  "services": {
+    "nginx": {
+      "repository": "library/nginx",
+      "image": "nginx",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+-alpine$",
+      "default_tag": "1.30.9-alpine",
+      "arch": "amd64",
+      "deny_tags": ["latest", "alpine", "mainline", "mainline-alpine", "stable", "stable-alpine"]
+    },
+    "apache": {
+      "repository": "library/httpd",
+      "image": "httpd",
+      "tag_regex": "^2\\.4\\.\\d+-alpine$",
+      "default_tag": "2.4.72-alpine",
+      "arch": "amd64",
+      "deny_tags": ["latest", "alpine", "2.4", "2"]
+    },
+    "mariadb": {
+      "repository": "library/mariadb",
+      "image": "mariadb",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+$",
+      "default_tag": "11.8.10",
+      "arch": "amd64",
+      "deny_tags": ["latest", "lts"]
+    },
+    "postgres": {
+      "repository": "library/postgres",
+      "image": "postgres",
+      "tag_regex": "^\\d+\\.\\d+-alpine$",
+      "default_tag": "18.7-alpine",
+      "arch": "amd64",
+      "deny_tags": ["latest", "alpine"]
+    },
+    "redis": {
+      "repository": "library/redis",
+      "image": "redis",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+-alpine$",
+      "default_tag": "7.4.12-alpine",
+      "arch": "amd64",
+      "deny_tags": ["latest", "alpine"]
+    },
+    "php": {
+      "repository": "library/php",
+      "image": "php",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+-fpm-bookworm$",
+      "default_tag": "8.4.29-fpm-bookworm",
+      "arch": "amd64",
+      "deny_tags": ["latest", "fpm", "fpm-bookworm"]
+    },
+    "node": {
+      "repository": "library/node",
+      "image": "node",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+-alpine$",
+      "default_tag": "24.24.0-alpine",
+      "arch": "amd64",
+      "deny_tags": ["latest", "alpine", "lts", "lts-alpine", "current"]
+    },
+    "python": {
+      "repository": "library/python",
+      "image": "python",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+-slim-bookworm$",
+      "default_tag": "3.13.18-slim-bookworm",
+      "arch": "amd64",
+      "deny_tags": ["latest", "slim", "slim-bookworm"]
+    },
+    "go": {
+      "repository": "library/golang",
+      "image": "golang",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+-alpine$",
+      "default_tag": "1.27.5-alpine",
+      "arch": "amd64",
+      "deny_tags": ["latest", "alpine"]
+    },
+    "rust": {
+      "repository": "library/rust",
+      "image": "rust",
+      "tag_regex": "^\\d+\\.\\d+\\.\\d+-bookworm$",
+      "default_tag": "1.100.1-bookworm",
+      "arch": "amd64",
+      "deny_tags": ["latest", "bookworm", "slim"]
+    }
+  }
+}

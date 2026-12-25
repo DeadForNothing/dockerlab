@@ -17,6 +17,11 @@
   },
   "allowed_webservers": ["nginx", "apache"],
   "default_webserver": "nginx",
+  "htaccess_path": "src/.htaccess",
+  "web_switch_hints": {
+    "to_nginx": "Nginx ignores .htaccess files. Translate any custom redirects, headers, or rewrite rules into config/nginx-site.conf.",
+    "to_apache": "Verify src/.htaccess exists and resave Settings -> Permalinks in WordPress if rewrite rules are missing."
+  },
   "default_database": "mariadb",
   "allowed_databases": ["mariadb"],
   "ports": [

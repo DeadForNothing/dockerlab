@@ -149,8 +149,10 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
 
     # Webserver
     ws_raw = cfg.get("webserver")
+    ws_tag = ""
     if isinstance(ws_raw, dict):
         ws_type = ws_raw.get("type", adapter.get("default_webserver", "none"))
+        ws_tag = str(ws_raw.get("tag") or "").strip()
     elif isinstance(ws_raw, str):
         ws_type = ws_raw
     else:
@@ -195,6 +197,7 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
         "runtime_extensions": list(rt_cfg.get("extensions") or []),
         "xdebug": bool(rt_cfg.get("xdebug", False)),
         "webserver": str(ws_type),
+        "webserver_tag": ws_tag,
         "profiles": extra_profiles,
         "db_engine": db_engine,
         "services": services,

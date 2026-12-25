@@ -98,6 +98,7 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     p_cr.add_argument("--runtime-version", help="Override default runtime version (validated against adapter)")
     p_cr.add_argument("--app-version", help="Install a specific app version when supported by adapter (e.g., WordPress)")
     p_cr.add_argument("--web", help="Webserver type (e.g., nginx, apache, or none)")
+    p_cr.add_argument("--web-tag", help="Official pinned webserver image tag (validated against image-policy.json)")
     p_cr.add_argument("--db", "--database", dest="db", help="Database engine: mariadb, postgres, or none (validated against adapter)")
     p_cr.add_argument("--mode", help="Scaffold mode (e.g., fresh or empty; validated against adapter)")
     p_cr.add_argument("--tools", action="store_true", help="Also start optional tools profile (phpMyAdmin)")
@@ -244,6 +245,38 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     p_rn.add_argument("hook", help="Hook name declared in the stack's adapter.json")
     p_rn.set_defaults(func=commands.cmd_run)
     cmd_parsers["run"] = p_rn
+
+    # images (official tag discovery with 24h local cache)
+    p_im = _make_sub(sub, "images", color=color)
+    im_sub = p_im.add_subparsers(dest="images_action", required=True)
+    p_im_tg = _make_sub(im_sub, "tags", spec_key="images tags", color=color)
+    p_im_tg.add_argument("service", help="Service name from infrastructure/image-policy.json (e.g., nginx, apache)")
+    p_im_tg.add_argument("--refresh", action="store_true", help="Force refresh from Docker Hub (bypass 24h cache)")
+    p_im_tg.add_argument("--limit", type=int, default=20, help="Maximum tags to display (default: 20)")
+    p_im_tg.add_argument("--json", action="store_true", help="Print JSON output")
+    p_im_tg.set_defaults(func=commands.cmd_images_tags)
+    cmd_parsers["images"] = p_im
+    cmd_parsers["images tags"] = p_im_tg
+
+    # web (switch between official nginx & apache without restarting PHP)
+    p_wb = _make_sub(sub, "web", color=color)
+    wb_sub = p_wb.add_subparsers(dest="web_action", required=True)
+    p_wb_sw = _make_sub(wb_sub, "switch", spec_key="web switch", color=color)
+    p_wb_sw.add_argument("name", help="Registered project name")
+    p_wb_sw.add_argument("webserver", choices=["nginx", "apache"], help="Target webserver (nginx or apache)")
+    p_wb_sw.add_argument("--tag", help="Optional official pinned image tag (default from image-policy.json)")
+    p_wb_sw.set_defaults(func=commands.cmd_web_switch)
+    cmd_parsers["web"] = p_wb
+    cmd_parsers["web switch"] = p_wb_sw
+
+    # upgrade (extensible: currently supports `web`; designed for future `php`)
+    p_up = _make_sub(sub, "upgrade", color=color)
+    p_up.add_argument("name", help="Registered project name")
+    p_up.add_argument("component", choices=["web"], help="Component to upgrade (currently: web)")
+    p_up.add_argument("--tag", required=True, help="Target official pinned image tag (validated against image-policy.json)")
+    p_up.set_defaults(func=commands.cmd_upgrade_web)
+    cmd_parsers["upgrade"] = p_up
+    cmd_parsers["upgrade web"] = p_up
 
     # php runtime management (generic across PHP-based stacks)
     p_php = _make_sub(sub, "php", color=color)

@@ -20,6 +20,11 @@ dev guide --all | grep -i postgres
 dev completion bash > ~/.local/share/bash-completion/completions/dev
 dev completion zsh                # چاپ اسکریپت سازگار با Zsh/compdef
 
+# کشف تگ‌های رسمی (کش محلی ۲۴ ساعته)، سوییچ و ارتقای امن وب‌سرور (همراه Config Test Gate و Rollback)
+dev images tags <service> [--refresh] [--limit N] [--json]
+dev web switch <name> <nginx|apache> [--tag <tag>]
+dev upgrade <name> web --tag <tag>
+
 # مدیریت سرویس‌های مشترک (هرگز -v اجرا نمی‌کند)
 dev infra up [--tools] [--postgres]
 dev infra status
@@ -30,7 +35,7 @@ dev stacks
 
 # ساخت پروژه جدید (تخصیص خودکار پورت آزاد، انتخاب DB، تولید .env امن 0600 و کش مشترک)
 dev create <stack> <name> [--port <p>] [--extra-port name=port] [--dir <path>] \
-           [--runtime-version <v>] [--app-version <ver>] [--web <type>] \
+           [--runtime-version <v>] [--app-version <ver>] [--web <type>] [--web-tag <tag>] \
            [--db mariadb|postgres|none] [--mode fresh|empty] [--tools] [--no-start] [--dry-run]
 
 # ثبت غیرتخریبی پروژه‌ای که قبلاً دستی ساخته شده (بدون دست‌زدن به فایل‌ها)
