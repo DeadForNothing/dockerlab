@@ -13,7 +13,7 @@ from typing import Any
 from .config import INFRA_SERVICES_JSON, REGISTRY_PATH
 
 # Reserved DockerLab shared infrastructure ports (never auto-allocate to projects)
-DEFAULT_RESERVED_INFRA_PORTS = {3306, 6379, 8082, 8088, 8091, 8443, 8444}
+DEFAULT_RESERVED_INFRA_PORTS = {3306, 5432, 6379, 8082, 8088, 8091, 8443, 8444}
 
 
 def _reserved_infra_ports() -> set[int]:
@@ -109,13 +109,36 @@ def _docker_published_ports() -> set[int]:
     return ports
 
 
-def is_host_port_free(port: int, host: str = "127.0.0.1") -> bool:
-    if port in _docker_published_ports():
+def _wsl_listening_ports() -> set[int]:
+    """Read local TCP LISTEN ports via `ss` (fast, catches stalled listeners that return EAGAIN)."""
+    import re, subprocess
+    ports: set[int] = set()
+    try:
+        res = subprocess.run(
+            ["ss", "-tlnH"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 4:
+                    m = re.search(r":(\d+)$", parts[3])
+                    if m:
+                        ports.add(int(m.group(1)))
+    except Exception:
+        pass
+    return ports
+
+
+def is_host_port_free(port: int, host: str = "127.0.0.1", _busy_ports: set[int] | None = None) -> bool:
+    busy = _busy_ports if _busy_ports is not None else (_docker_published_ports() | _wsl_listening_ports())
+    if port in busy:
         return False
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(0.2)
     try:
         # Avoid bind() + SO_REUSEADDR which can briefly race with Docker Desktop's WSL2 port forwarder.
+        # _wsl_listening_ports() already catches stalled WSL listeners; connect_ex()==0 catches Windows-only listeners.
         return sock.connect_ex((host, port)) != 0
     finally:
         sock.close()
@@ -126,13 +149,14 @@ def check_port_available(
     exclude_project: str | None = None,
     reg_path: Path | None = None,
     check_host: bool = True,
+    _busy_ports: set[int] | None = None,
 ) -> tuple[bool, str]:
     if not (1024 <= port <= 65535):
         return False, f"port {port} outside unprivileged range 1024-65535"
     used = used_registry_ports(exclude_project=exclude_project, reg_path=reg_path)
     if port in used:
         return False, f"port {port} reserved in registry by project '{used[port]}'"
-    if check_host and not is_host_port_free(port):
+    if check_host and not is_host_port_free(port, _busy_ports=_busy_ports):
         return False, f"port {port} is already bound on 127.0.0.1"
     return True, "ok"
 
@@ -145,6 +169,7 @@ def allocate_free_port(
     check_host: bool = True,
 ) -> int:
     taken = set(already_chosen or ()) | _reserved_infra_ports()
+    busy_ports = (_docker_published_ports() | _wsl_listening_ports()) if check_host else set()
     candidate = max(preferred, 1024)
     for _ in range(500):
         if candidate not in taken:
@@ -153,6 +178,7 @@ def allocate_free_port(
                 exclude_project=exclude_project,
                 reg_path=reg_path,
                 check_host=check_host,
+                _busy_ports=busy_ports,
             )
             if ok:
                 return candidate

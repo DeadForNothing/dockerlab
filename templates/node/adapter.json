@@ -16,6 +16,8 @@
   },
   "allowed_webservers": ["none"],
   "default_webserver": "none",
+  "default_database": "mariadb",
+  "allowed_databases": ["mariadb", "postgres", "none"],
   "ports": [
     {
       "name": "app",

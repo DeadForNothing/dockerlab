@@ -6,8 +6,10 @@
 #     docker compose -f infrastructure/compose.yml up -d
 #   Start with phpMyAdmin:
 #     docker compose -f infrastructure/compose.yml --profile tools up -d
+#   Start optional PostgreSQL:
+#     docker compose -f infrastructure/compose.yml --profile postgres up -d postgres
 #   Stop safely (NEVER pass -v):
-#     docker compose -f infrastructure/compose.yml --profile tools down
+#     docker compose -f infrastructure/compose.yml --profile tools --profile postgres down
 
 name: ${COMPOSE_PROJECT_NAME:-dockerlab-infra}
 
@@ -89,6 +91,43 @@ services:
     networks:
       - dockerlab-services
 
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:18.7-alpine}
+    container_name: dockerlab-postgres
+    restart: unless-stopped
+    profiles: ["postgres"]
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.component: "postgres"
+      com.dockerlab.role: "shared-service"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in infrastructure/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+      TZ: ${TZ:-UTC}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=50
+    ports:
+      - "${POSTGRES_BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18+ mounts the parent directory; PGDATA lives at /var/lib/postgresql/18/docker
+      - postgres_data:/var/lib/postgresql
+    networks:
+      - dockerlab-services
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d \"$${POSTGRES_DB:-postgres}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
 volumes:
   mariadb_data:
     name: dockerlab_mariadb_data
@@ -100,6 +139,11 @@ volumes:
     labels:
       com.dockerlab.managed: "true"
       com.dockerlab.component: "redis"
+  postgres_data:
+    name: dockerlab_postgres_data
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.component: "postgres"
 
 networks:
   # External so `docker compose down` never removes the shared services network.

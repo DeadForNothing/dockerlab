@@ -12,9 +12,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .config import CREATE_DB_SCRIPT, INFRA_COMPOSE, INFRA_ENV, read_env_file, validate_sql_identifier
+from .config import CREATE_DB_SCRIPT, CREATE_PG_DB_SCRIPT, INFRA_COMPOSE, INFRA_ENV, read_env_file, validate_sql_identifier
 
-INFRA_CONTAINER_NAMES = {"dockerlab-mariadb", "dockerlab-redis", "dockerlab-phpmyadmin"}
+INFRA_CONTAINER_NAMES = {"dockerlab-mariadb", "dockerlab-redis", "dockerlab-phpmyadmin", "dockerlab-postgres"}
 
 
 def _no_proxy_opener() -> urllib.request.OpenerDirector:
@@ -80,8 +80,7 @@ def infra_status() -> dict[str, dict[str, str]]:
     return out
 
 
-def ensure_infra_up(tools: bool = False, wait_seconds: int = 45) -> dict[str, dict[str, str]]:
-    # Ensure external dockerlab-services network exists
+def _ensure_services_network() -> None:
     if run_cmd(["docker", "network", "inspect", "dockerlab-services"], capture=True, check=False).returncode != 0:
         run_cmd([
             "docker", "network", "create", "--driver", "bridge",
@@ -89,7 +88,32 @@ def ensure_infra_up(tools: bool = False, wait_seconds: int = 45) -> dict[str, di
             "--label", "com.dockerlab.role=shared-services",
             "dockerlab-services",
         ])
-    args = ["--profile", "tools", "up", "-d"] if tools else ["up", "-d"]
+
+
+def ensure_postgres_up(wait_seconds: int = 45) -> dict[str, dict[str, str]]:
+    """Start ONLY the optional postgres service (NEVER recreate mariadb/redis/phpmyadmin)."""
+    _ensure_services_network()
+    st_now = infra_status()
+    if st_now["dockerlab-postgres"]["health"] == "healthy":
+        return st_now
+    run_cmd(infra_compose_cmd(["--profile", "postgres", "up", "-d", "postgres"]))
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline:
+        st = infra_status()
+        if st["dockerlab-postgres"]["health"] == "healthy":
+            return st
+        time.sleep(1)
+    raise RuntimeError("PostgreSQL service (dockerlab-postgres) did not become healthy in time.")
+
+
+def ensure_infra_up(tools: bool = False, postgres: bool = False, wait_seconds: int = 45) -> dict[str, dict[str, str]]:
+    _ensure_services_network()
+    args: list[str] = []
+    if tools:
+        args.extend(["--profile", "tools"])
+    if postgres:
+        args.extend(["--profile", "postgres"])
+    args.extend(["up", "-d"])
     run_cmd(infra_compose_cmd(args))
     deadline = time.time() + wait_seconds
     while time.time() < deadline:
@@ -97,15 +121,72 @@ def ensure_infra_up(tools: bool = False, wait_seconds: int = 45) -> dict[str, di
         mdb_ok = st["dockerlab-mariadb"]["health"] == "healthy"
         rds_ok = st["dockerlab-redis"]["health"] == "healthy"
         pma_ok = (not tools) or st["dockerlab-phpmyadmin"]["status"] == "running"
-        if mdb_ok and rds_ok and pma_ok:
+        pg_ok = (not postgres) or st["dockerlab-postgres"]["health"] == "healthy"
+        if mdb_ok and rds_ok and pma_ok and pg_ok:
             return st
         time.sleep(1)
     raise RuntimeError("Shared infrastructure services did not become healthy in time.")
 
 
+def ensure_infra_for_project(
+    *,
+    needs_mariadb: bool = False,
+    needs_redis: bool = False,
+    needs_postgres: bool = False,
+    tools: bool = False,
+) -> None:
+    """Start ONLY missing/unhealthy required services without recreating already-healthy containers."""
+    if not (needs_mariadb or needs_redis or needs_postgres or tools):
+        return
+    st = infra_status()
+    if needs_mariadb or needs_redis or tools:
+        mdb_ok = (not needs_mariadb) or st["dockerlab-mariadb"]["health"] == "healthy"
+        rds_ok = (not needs_redis) or st["dockerlab-redis"]["health"] == "healthy"
+        pma_ok = (not tools) or st["dockerlab-phpmyadmin"]["status"] == "running"
+        if not (mdb_ok and rds_ok and pma_ok):
+            ensure_infra_up(tools=tools, postgres=False)
+    if needs_postgres:
+        ensure_postgres_up()
+
+
+def ensure_shared_cache_volumes(adapter: dict[str, Any], uid: int, gid: int) -> None:
+    """Create adapter-declared shared cache volumes (NEVER DB/Redis volumes) and align UID:GID ownership."""
+    vols = adapter.get("shared_cache_volumes") or []
+    if not vols:
+        return
+    for vdef in vols:
+        vname = str(vdef.get("name") or "").strip()
+        mount = str(vdef.get("mount") or "").strip()
+        image = str(vdef.get("image") or "").strip()
+        comp = str(vdef.get("component") or "shared-cache").strip()
+        if not vname or not mount or not image:
+            continue
+        if vname in {"dockerlab_mariadb_data", "dockerlab_redis_data", "dockerlab_postgres_data"}:
+            raise ValueError(f"Refusing to modify ownership of persistent DB/cache volume '{vname}'.")
+        exists = run_cmd(["docker", "volume", "inspect", vname], capture=True, check=False).returncode == 0
+        if not exists:
+            run_cmd([
+                "docker", "volume", "create",
+                "--label", "com.dockerlab.managed=true",
+                "--label", f"com.dockerlab.component={comp}",
+                vname,
+            ], capture=True, check=True)
+        # Inspect ownership inside the volume using the stack's own image (no host sudo)
+        check_script = (
+            f'mkdir -p "{mount}" && '
+            f'owner=$(stat -c "%u:%g" "{mount}") && '
+            f'if [ "$owner" != "{uid}:{gid}" ]; then chown -R "{uid}:{gid}" "{mount}" && echo CHOWNED; fi'
+        )
+        run_cmd(
+            ["docker", "run", "--rm", "--user", "0:0", "-v", f"{vname}:{mount}", image, "sh", "-c", check_script],
+            capture=True,
+            check=True,
+        )
+
+
 def infra_down_safe() -> None:
     # NEVER pass -v
-    run_cmd(infra_compose_cmd(["--profile", "tools", "down"]))
+    run_cmd(infra_compose_cmd(["--profile", "tools", "--profile", "postgres", "down"]))
 
 
 def create_project_db(db_name: str, db_user: str, db_password: str) -> None:
@@ -114,22 +195,49 @@ def create_project_db(db_name: str, db_user: str, db_password: str) -> None:
     run_cmd([str(CREATE_DB_SCRIPT), db_name, db_user, db_password], capture=True, check=True)
 
 
-def dump_database_gz(db_name: str, out_path: Path) -> None:
+def create_project_pg_db(db_name: str, db_user: str, db_password: str) -> None:
+    validate_sql_identifier(db_name, "database")
+    validate_sql_identifier(db_user, "user")
+    run_cmd([str(CREATE_PG_DB_SCRIPT), db_name, db_user, db_password], capture=True, check=True)
+
+
+def dump_database_gz(
+    db_name: str,
+    out_path: Path,
+    *,
+    db_engine: str = "mariadb",
+    db_user: str | None = None,
+    db_password: str | None = None,
+) -> None:
     validate_sql_identifier(db_name, "database")
     infra_env = read_env_file(INFRA_ENV)
-    root_pass = infra_env.get("MARIADB_ROOT_PASSWORD", "")
-    if not root_pass:
-        raise RuntimeError("MARIADB_ROOT_PASSWORD missing from infrastructure/.env.")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.Popen(
-        [
+    if db_engine == "postgres":
+        pg_user = db_user or infra_env.get("POSTGRES_USER", "postgres")
+        pg_pass = db_password or infra_env.get("POSTGRES_PASSWORD", "")
+        if not pg_pass:
+            raise RuntimeError("Database password missing for PostgreSQL dump.")
+        dump_cmd = [
+            "docker", "exec", "-e", f"PGPASSWORD={pg_pass}",
+            "dockerlab-postgres", "pg_dump",
+            "--clean", "--if-exists", "--no-owner", "--no-privileges",
+            "-U", pg_user, "-d", db_name,
+        ]
+        label = "pg_dump"
+    elif db_engine == "mariadb":
+        root_pass = infra_env.get("MARIADB_ROOT_PASSWORD", "")
+        if not root_pass:
+            raise RuntimeError("MARIADB_ROOT_PASSWORD missing from infrastructure/.env.")
+        dump_cmd = [
             "docker", "exec", "-e", f"MYSQL_PWD={root_pass}",
             "dockerlab-mariadb", "mariadb-dump", "-u", "root",
             "--single-transaction", "--routines", "--triggers", db_name,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+        ]
+        label = "mariadb-dump"
+    else:
+        raise ValueError(f"Unsupported db_engine for dump: '{db_engine}'")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(dump_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     tmp = out_path.with_suffix(out_path.suffix + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as raw_fh:
@@ -140,24 +248,47 @@ def dump_database_gz(db_name: str, out_path: Path) -> None:
     _, stderr = proc.communicate()
     if proc.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"mariadb-dump failed ({proc.returncode}): {stderr.decode(errors='replace').strip()}")
+        raise RuntimeError(f"{label} failed ({proc.returncode}): {stderr.decode(errors='replace').strip()}")
     os.chmod(tmp, 0o600)
     os.replace(tmp, out_path)
 
 
-def restore_database_gz(db_name: str, dump_path: Path) -> None:
+def restore_database_gz(
+    db_name: str,
+    dump_path: Path,
+    *,
+    db_engine: str = "mariadb",
+    db_user: str | None = None,
+    db_password: str | None = None,
+) -> None:
     validate_sql_identifier(db_name, "database")
     if not dump_path.is_file():
         raise FileNotFoundError(f"Dump file not found: {dump_path}")
     infra_env = read_env_file(INFRA_ENV)
-    root_pass = infra_env.get("MARIADB_ROOT_PASSWORD", "")
-    if not root_pass:
-        raise RuntimeError("MARIADB_ROOT_PASSWORD missing from infrastructure/.env.")
-    proc = subprocess.Popen(
-        ["docker", "exec", "-i", "-e", f"MYSQL_PWD={root_pass}", "dockerlab-mariadb", "mariadb", "-u", "root", db_name],
-        stdin=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    if db_engine == "postgres":
+        pg_user = db_user or infra_env.get("POSTGRES_USER", "postgres")
+        pg_pass = db_password or infra_env.get("POSTGRES_PASSWORD", "")
+        if not pg_pass:
+            raise RuntimeError("Database password missing for PostgreSQL restore.")
+        restore_cmd = [
+            "docker", "exec", "-i", "-e", f"PGPASSWORD={pg_pass}",
+            "dockerlab-postgres", "psql", "-v", "ON_ERROR_STOP=1",
+            "-U", pg_user, "-d", db_name,
+        ]
+        label = "psql restore"
+    elif db_engine == "mariadb":
+        root_pass = infra_env.get("MARIADB_ROOT_PASSWORD", "")
+        if not root_pass:
+            raise RuntimeError("MARIADB_ROOT_PASSWORD missing from infrastructure/.env.")
+        restore_cmd = [
+            "docker", "exec", "-i", "-e", f"MYSQL_PWD={root_pass}",
+            "dockerlab-mariadb", "mariadb", "-u", "root", db_name,
+        ]
+        label = "mariadb restore"
+    else:
+        raise ValueError(f"Unsupported db_engine for restore: '{db_engine}'")
+
+    proc = subprocess.Popen(restore_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
     with gzip.open(dump_path, "rb") as gz_fh:
         for chunk in iter(lambda: gz_fh.read(65536), b""):
@@ -167,7 +298,7 @@ def restore_database_gz(db_name: str, dump_path: Path) -> None:
     stderr = proc.stderr.read()
     proc.wait()
     if proc.returncode != 0:
-        raise RuntimeError(f"mariadb restore failed ({proc.returncode}): {stderr.decode(errors='replace').strip()}")
+        raise RuntimeError(f"{label} failed ({proc.returncode}): {stderr.decode(errors='replace').strip()}")
 
 
 def project_compose_cmd(project_path: Path, profile: str | None, args: list[str]) -> list[str]:

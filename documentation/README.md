@@ -21,7 +21,7 @@
 #### Imageهای رسمی و پین‌شده
 - **PHP Runtime (۳ Image واحد با Composer `2.11.4` و `XDEBUG_MODE=off`):** `dockerlab/php:8.3` (`8.3.38`)، `dockerlab/php:8.4` (`8.4.29`)، `dockerlab/php:8.5` (`8.5.14`) — شامل ۱۰ اکستنشن Core + `Zend OPcache` + `redis 6.4.0` + `imagick 3.8.1` (با پشتیبانی `WebP`) + `soap` + `xdebug 3.5.3`.
 - **وب‌سرورهای مستقل (بدون PHP):** `dockerlab/nginx:stable` (`nginx/1.30.9`)، `dockerlab/apache:stable` (`Apache/2.4.72`).
-- **سرویس‌های مشترک پین‌شده:** `mariadb:11.8.10` (`127.0.0.1:3306`)، `redis:7.4.12-alpine` (`127.0.0.1:6379`)، `phpmyadmin:5.2.3-apache` (`127.0.0.1:8091`, پروفایل `tools`).
+- **سرویس‌های مشترک پین‌شده:** `mariadb:11.8.10` (`127.0.0.1:3306`)، `redis:7.4.12-alpine` (`127.0.0.1:6379`)، `phpmyadmin:5.2.3-apache` (`127.0.0.1:8091`, پروفایل `tools`) و `postgres:18.7-alpine` (`127.0.0.1:5432`, پروفایل اختیاری `postgres` — پیش‌فرض خاموش).
 - **وضعیت `PHP 8.6`:** متوقف به‌دلیل عدم سازگاری فعلی PECL (`xdebug 3.5.3` با سقف `8.5.99` و خطای نصب `imagick-3.8.1`).
 
 #### دستورهای امن سرویس‌های مشترک
@@ -32,8 +32,11 @@ docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/
 # راه‌اندازی همراه phpMyAdmin (http://127.0.0.1:8091)
 docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/infrastructure/.env --profile tools up -d
 
+# راه‌اندازی همراه PostgreSQL اختیاری (127.0.0.1:5432)
+dev infra up --postgres   # یا با phpMyAdmin: dev infra up --tools --postgres
+
 # خاموش‌کردن امن (مطلقاً بدون -v تا Volumeها و dockerlab-services حفظ شوند)
-docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/infrastructure/.env --profile tools down
+docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/infrastructure/.env --profile tools --profile postgres down
 ```
 
 #### ساخت پروژه جدید WordPress از قالب ماژولار
@@ -81,11 +84,14 @@ docker compose down           # توقف امن (بدون -v)
 - [قالب ماژولار Laravel (`templates/laravel/`) — همراه پروفایل‌های اختیاری `vite` (Node 24 LTS)، `queue` و `scheduler`](../templates/laravel/README.md)
 - [قالب ماژولار Python (`templates/python/`) — FastAPI/Django/Worker روی `python:3.13.18-slim-bookworm` + `./src/.venv`](../templates/python/README.md)
 - [قالب ماژولار Node.js (`templates/node/`) — Express/Fastify/Nest/Next/Nuxt/Vite روی `node:24.24.0-alpine`](../templates/node/README.md)
+- [قالب ماژولار Go (`templates/go/`) — تست‌شده زنده روی `golang:1.27.5-alpine` با `--db postgres` و کش مشترک `1000:1000`](../templates/go/README.md)
+- [قالب ماژولار Rust (`templates/rust/`) — تست‌شده زنده روی `rust:1.100.1-bookworm` با `--db mariadb`، کش مشترک `cargo` و `clean-target`](../templates/rust/README.md)
 
 ### سرویس‌های مشترک (`dockerlab-infra` روی شبکه `dockerlab-services`)
 - [فایل Compose سرویس‌های مشترک (`compose.yml`)](../infrastructure/compose.yml)
 - [مانیفست نسخه‌ها و پورت‌ها (`services.json`)](../infrastructure/services.json)
-- [اسکریپت ساخت DB و User مجزا (`create-project-db.sh`)](../infrastructure/database/scripts/create-project-db.sh)
+- [اسکریپت ساخت DB و User مجزا برای MariaDB (`create-project-db.sh`)](../infrastructure/database/scripts/create-project-db.sh)
+- [اسکریپت ساخت DB و Role مجزا برای PostgreSQL (`create-project-pg-db.sh`)](../infrastructure/database/scripts/create-project-pg-db.sh)
 
 ### زیرساخت Nginx مستقل (Phase 2)
 - [مستندات کامل Nginx مستقل](./nginx/README.md)

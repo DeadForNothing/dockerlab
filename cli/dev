@@ -20,9 +20,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     # infra
-    p_inf = sub.add_parser("infra", help="Manage shared DockerLab infrastructure (MariaDB, Redis, phpMyAdmin)")
+    p_inf = sub.add_parser("infra", help="Manage shared DockerLab infrastructure (MariaDB, Redis, phpMyAdmin, optional PostgreSQL)")
     p_inf.add_argument("action", choices=["up", "down", "status"])
     p_inf.add_argument("--tools", action="store_true", help="Include optional tools profile (phpMyAdmin)")
+    p_inf.add_argument("--postgres", action="store_true", help="Include optional postgres profile (PostgreSQL)")
     p_inf.set_defaults(func=commands.cmd_infra)
 
     # stacks
@@ -38,6 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cr.add_argument("--dir")
     p_cr.add_argument("--runtime-version")
     p_cr.add_argument("--web")
+    p_cr.add_argument("--db", "--database", dest="db", help="Database engine (mariadb, postgres, or none; validated against adapter)")
     p_cr.add_argument("--mode")
     p_cr.add_argument("--tools", action="store_true")
     p_cr.add_argument("--no-start", action="store_true")

@@ -31,6 +31,15 @@
       "bind_host": "127.0.0.1",
       "port": 8091,
       "notes": "Optional DB admin UI enabled via `--profile tools`; UPLOAD_LIMIT=256M."
+    },
+    "postgres": {
+      "image": "postgres:18.7-alpine",
+      "container_name": "dockerlab-postgres",
+      "profile": "postgres",
+      "bind_host": "127.0.0.1",
+      "port": 5432,
+      "volume": "dockerlab_postgres_data",
+      "notes": "Optional shared PostgreSQL 18 (UTF8, off by default) enabled via `--profile postgres`; PG 18+ volume mounted at /var/lib/postgresql."
     }
   }
 }

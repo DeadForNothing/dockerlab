@@ -68,11 +68,20 @@ def read_kv(p):
 r = read_kv(root_env_path)
 a = read_kv(app_env_path)
 
-db_host = r.get("DB_HOST", "mariadb")
-db_port = r.get("DB_PORT", "3306")
+db_engine = (r.get("DB_ENGINE") or ("postgres" if r.get("DB_PORT") == "5432" else "mariadb")).strip().lower()
 db_name = r.get("DB_NAME", "")
 db_user = r.get("DB_USER", "")
 db_pass = r.get("DB_PASSWORD", "")
+if db_engine == "postgres":
+    db_host = r.get("DB_HOST", "postgres")
+    db_port = r.get("DB_PORT", "5432")
+    db_url = f"postgresql://{quote(db_user, safe='')}:{quote(db_pass, safe='')}@{db_host}:{db_port}/{quote(db_name, safe='')}" if db_name else ""
+elif db_engine == "none":
+    db_host = db_port = db_name = db_user = db_pass = db_url = ""
+else:
+    db_host = r.get("DB_HOST", "mariadb")
+    db_port = r.get("DB_PORT", "3306")
+    db_url = f"mysql+pymysql://{quote(db_user, safe='')}:{quote(db_pass, safe='')}@{db_host}:{db_port}/{quote(db_name, safe='')}?charset=utf8mb4" if db_name else ""
 
 rd_host = r.get("REDIS_HOST", "redis")
 rd_port = r.get("REDIS_PORT", "6379")
@@ -80,12 +89,12 @@ rd_pass = r.get("REDIS_PASSWORD", "")
 rd_db   = r.get("REDIS_DATABASE", "0")
 rd_pref = r.get("REDIS_PREFIX", "")
 
-db_url = f"mysql+pymysql://{quote(db_user, safe='')}:{quote(db_pass, safe='')}@{db_host}:{db_port}/{quote(db_name, safe='')}?charset=utf8mb4" if db_name else ""
 rd_auth = f":{quote(rd_pass, safe='')}@" if rd_pass else ""
 rd_url = f"redis://{rd_auth}{rd_host}:{rd_port}/{rd_db}"
 
 updates = {
     "APP_PORT": r.get("APP_PORT", "8000"),
+    "DB_ENGINE": db_engine,
     "DB_HOST": db_host,
     "DB_PORT": db_port,
     "DB_DATABASE": db_name,

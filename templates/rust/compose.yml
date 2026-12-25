@@ -1,0 +1,101 @@
+# DockerLab Modular Rust Template (std::net, Axum, Actix-Web, Rocket, Worker)
+# No custom per-project image — reuses pinned rust:1.100.1-bookworm + shared cargo cache.
+# Per-project build artifacts stay inside ./src/target so `clean-target` reclaims SSD space before archiving.
+#
+# Stop safely (NEVER pass -v): docker compose down
+
+name: ${COMPOSE_PROJECT_NAME:-dl-rust-app}
+
+services:
+  app:
+    image: ${RUST_IMAGE:-rust:1.100.1-bookworm}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-rust-app}"
+      com.dockerlab.component: "rust-app"
+      com.dockerlab.type: "rust"
+    environment:
+      HOME: /tmp
+      CARGO_HOME: /cargo-cache
+      CARGO_TARGET_DIR: /app/target
+      RUST_LOG: info
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${APP_CMD:-}" ]; then
+          exec sh -c "${APP_CMD}";
+        elif [ -f /app/Cargo.toml ]; then
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy;
+          exec cargo run;
+        else
+          echo "[rust] Empty mode: clone your project into src/ (and set APP_CMD/APP_INTERNAL_PORT in .env if needed). Waiting...";
+          exec sleep infinity;
+        fi
+    ports:
+      - "127.0.0.1:${APP_PORT:-8084}:${APP_INTERNAL_PORT:-8084}"
+    volumes:
+      - ./src:/app
+      - cargo_cache:/cargo-cache
+    networks:
+      edge:
+        aliases:
+          - app
+      dockerlab-services: {}
+
+  worker:
+    image: ${RUST_IMAGE:-rust:1.100.1-bookworm}
+    profiles: ["worker"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    depends_on:
+      - app
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-rust-app}"
+      com.dockerlab.component: "worker"
+      com.dockerlab.type: "rust"
+    environment:
+      HOME: /tmp
+      CARGO_HOME: /cargo-cache
+      CARGO_TARGET_DIR: /app/target
+      RUST_LOG: info
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${WORKER_CMD:-}" ]; then
+          exec sh -c "${WORKER_CMD}";
+        else
+          echo "[rust-worker] No WORKER_CMD configured. Waiting...";
+          exec sleep infinity;
+        fi
+    volumes:
+      - ./src:/app
+      - cargo_cache:/cargo-cache
+    networks:
+      - edge
+      - dockerlab-services
+
+volumes:
+  # Shared registry/git cache across Rust projects; adapter.sh sets 1000:1000 ownership before first run.
+  cargo_cache:
+    external: true
+    name: dockerlab_cargo_cache
+
+networks:
+  edge:
+    name: dl-edge-${PROJECT_NAME:-rust-app}
+    driver: bridge
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-rust-app}"
+      com.dockerlab.role: "edge"
+  # External shared services network (never removed by project `compose down`)
+  dockerlab-services:
+    external: true
+    name: dockerlab-services

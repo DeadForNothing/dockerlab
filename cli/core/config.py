@@ -17,6 +17,7 @@ INFRA_COMPOSE = INFRA_DIR / "compose.yml"
 INFRA_ENV = INFRA_DIR / ".env"
 INFRA_SERVICES_JSON = INFRA_DIR / "services.json"
 CREATE_DB_SCRIPT = INFRA_DIR / "database" / "scripts" / "create-project-db.sh"
+CREATE_PG_DB_SCRIPT = INFRA_DIR / "database" / "scripts" / "create-project-pg-db.sh"
 DEFAULT_TEMPLATES_DIR = DOCKERLAB_ROOT / "templates"
 REGISTRY_PATH = Path(os.environ.get("DOCKERLAB_REGISTRY", str(Path.home() / ".dockerlab" / "projects.json"))).expanduser()
 
@@ -163,6 +164,24 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
             key = "mariadb" if sname == "database" else sname
             services[key] = dict(smeta)
 
+    # Database engine resolution (backward-compatible with legacy dockerlab.yml like lycanstore)
+    db_cfg = cfg.get("database") if isinstance(cfg.get("database"), dict) else {}
+    raw_engine = str(db_cfg.get("engine") or "").strip().lower()
+    if raw_engine in {"mariadb", "postgres", "none"}:
+        db_engine = raw_engine
+    elif services.get("postgres", {}).get("enabled") is True:
+        db_engine = "postgres"
+    elif services.get("mariadb", {}).get("enabled") is True:
+        db_engine = "mariadb"
+    elif services.get("mariadb", {}).get("enabled") is False and services.get("postgres", {}).get("enabled") is False:
+        db_engine = "none"
+    elif services.get("mariadb", {}).get("enabled") is False and "postgres" not in services:
+        db_engine = "none"
+    else:
+        db_engine = str(adapter.get("default_database") or "").strip().lower()
+        if not db_engine:
+            db_engine = "mariadb" if (adapter.get("services") or {}).get("mariadb", {}).get("enabled_default", False) else "none"
+
     # Optional extra Compose profiles (stack-agnostic: e.g. vite, queue, scheduler, worker)
     raw_profiles = cfg.get("profiles")
     extra_profiles = [str(p).strip() for p in raw_profiles if str(p).strip()] if isinstance(raw_profiles, list) else []
@@ -177,6 +196,7 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
         "xdebug": bool(rt_cfg.get("xdebug", False)),
         "webserver": str(ws_type),
         "profiles": extra_profiles,
+        "db_engine": db_engine,
         "services": services,
         "ports": cfg.get("ports") if isinstance(cfg.get("ports"), dict) else {},
     }

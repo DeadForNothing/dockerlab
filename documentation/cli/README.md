@@ -2,7 +2,7 @@
 
 ابزار `dev` (`~/DockerLab/cli/dev`، لینک‌شده در `~/.local/bin/dev`) یک CLI ماژولار و **مستقل از استک** برای مدیریت چرخه حیات پروژه‌ها در DockerLab است. هسته CLI هیچ نام استکی را Hardcode نمی‌کند و همه استک‌ها از طریق **Adapter Manifest** (`templates/<stack>/adapter.json`) کشف می‌شوند.
 
-> در نسخه فعلی، **`wordpress`**، **`laravel`** (همراه پروفایل‌های اختیاری **`vite`**، **`queue`** و **`scheduler`**)، **`python`** (FastAPI/Django/Worker با `webserver: none` و `./src/.venv`) و **`node`** (Express/Fastify/Nest/Next/Nuxt/Vite با `node:24.24.0-alpine` و پروفایل اختیاری **`worker`**) Adapterهای فعال هستند. افزودن استک‌های آینده (`custom`) نیازی به تغییر کد هسته ندارد.
+> در نسخه فعلی، تمام ۶ استک **`wordpress`**، **`laravel`** (همراه پروفایل‌های اختیاری **`vite`**، **`queue`** و **`scheduler`**)، **`python`** (FastAPI/Django/Worker با `webserver: none` و `./src/.venv`)، **`node`** (Express/Fastify/Nest/Next/Nuxt/Vite با `node:24.24.0-alpine` و پروفایل اختیاری **`worker`**)، **`go`** (`golang:1.27.5-alpine` با کش مشترک و پروفایل اختیاری **`worker`**) و **`rust`** (`rust:1.100.1-bookworm` با کش مشترک `cargo`، `clean-target` و پروفایل اختیاری **`worker`**) به‌صورت واقعی **End-to-End تست و تأیید شده‌اند**. افزودن استک‌های آینده (`custom`) نیازی به تغییر کد هسته ندارد.
 
 ---
 
@@ -10,17 +10,17 @@
 
 ```bash
 # مدیریت سرویس‌های مشترک (هرگز -v اجرا نمی‌کند)
-dev infra up [--tools]
+dev infra up [--tools] [--postgres]
 dev infra status
 dev infra down
 
 # فهرست Adapterهای موجود
 dev stacks
 
-# ساخت پروژه جدید (تخصیص خودکار پورت آزاد، ساخت DB/User مجزا، تولید .env امن 0600 و Saltها)
+# ساخت پروژه جدید (تخصیص خودکار پورت آزاد، انتخاب DB، تولید .env امن 0600 و کش مشترک)
 dev create <stack> <name> [--port <p>] [--extra-port name=port] [--dir <path>] \
-           [--runtime-version <v>] [--web <type>] [--mode fresh|empty] \
-           [--tools] [--no-start] [--dry-run]
+           [--runtime-version <v>] [--web <type>] [--db mariadb|postgres|none] \
+           [--mode fresh|empty] [--tools] [--no-start] [--dry-run]
 
 # ثبت غیرتخریبی پروژه‌ای که قبلاً دستی ساخته شده (بدون دست‌زدن به فایل‌ها)
 dev register <path>
@@ -75,6 +75,8 @@ dev cleanup --execute [--containers] [--networks] [--dangling-images]
    - `allowed_webservers` / `default_webserver`: آرایه‌ای از `nginx`، `apache` یا `none`
    - `ports`: لیست پورت‌های اصلی و فرعی (مثلاً `app` و `vite` / `api`)
    - `services`: فعال بودن پیش‌فرض `mariadb` و `redis`
+   - `default_database` / `allowed_databases`: انتخاب موتور دیتابیس مجاز (`mariadb`، `postgres`، `none`) — مثلاً WordPress فقط `["mariadb"]`
+   - `shared_cache_volumes`: Volumeهای کش مشترک غیردیتابیسی (مثلاً `dockerlab_go_mod_cache`، `dockerlab_cargo_cache`) که CLI پیش از اجرا مالکیت `1000:1000` آن‌ها را تنظیم می‌کند
    - `secrets`: کلیدهای محرمانه‌ای که باید به‌صورت امن (`#`, `$`, نقل‌قول و فاصله ممنوع) تولید و در `sync` حفظ شوند
    - `hooks`: نام Hookها و دستور اجرای اسکریپت (مثلاً `post_create`, `post_start`, `cron`, `artisan`, `vite`, `pytest`)
 2. **`compose.yml`، `dockerlab.yml`، `.env.example`** — قالب واقعی پروژه.

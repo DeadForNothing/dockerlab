@@ -24,8 +24,11 @@ from .config import (
 from .docker_ops import (
     check_runtime_extensions,
     create_project_db,
+    create_project_pg_db,
     dump_database_gz,
+    ensure_infra_for_project,
     ensure_infra_up,
+    ensure_shared_cache_volumes,
     infra_down_safe,
     infra_status,
     inspect_compose_containers,
@@ -139,12 +142,23 @@ def _sync_project_env(
             if not values.get(ukey) or values[ukey].startswith("http://127.0.0.1:"):
                 values[ukey] = base_url
 
-    # Shared services (generic)
+    # Shared services (generic, engine-aware; infer safely if caller omits db_engine)
     svcs = norm.get("services") or {}
     adapter_svcs = adapter.get("services") or {}
-    if svcs.get("mariadb", {}).get("enabled", adapter_svcs.get("mariadb", {}).get("enabled_default", False)):
-        values.setdefault("DB_HOST", "mariadb")
-        values.setdefault("DB_PORT", "3306")
+    db_engine = norm.get("db_engine")
+    if not db_engine:
+        if svcs.get("postgres", {}).get("enabled") is True:
+            db_engine = "postgres"
+        elif svcs.get("mariadb", {}).get("enabled") is True:
+            db_engine = "mariadb"
+        elif svcs.get("mariadb", {}).get("enabled") is False:
+            db_engine = "none"
+        else:
+            db_engine = str(adapter.get("default_database") or "none")
+    values["DB_ENGINE"] = db_engine
+    if db_engine == "postgres":
+        values["DB_HOST"] = "postgres"
+        values["DB_PORT"] = "5432"
         if db_name:
             values["DB_NAME"] = db_name
         else:
@@ -157,6 +171,24 @@ def _sync_project_env(
             values["DB_PASSWORD"] = db_password
         elif not values.get("DB_PASSWORD") or "REPLACE_" in values.get("DB_PASSWORD", ""):
             values["DB_PASSWORD"] = generate_secret(28)
+    elif db_engine == "mariadb":
+        values["DB_HOST"] = "mariadb"
+        values["DB_PORT"] = "3306"
+        if db_name:
+            values["DB_NAME"] = db_name
+        else:
+            values.setdefault("DB_NAME", sanitize_sql_name(name, "_db"))
+        if db_user:
+            values["DB_USER"] = db_user
+        else:
+            values.setdefault("DB_USER", sanitize_sql_name(name, "_user"))
+        if db_password:
+            values["DB_PASSWORD"] = db_password
+        elif not values.get("DB_PASSWORD") or "REPLACE_" in values.get("DB_PASSWORD", ""):
+            values["DB_PASSWORD"] = generate_secret(28)
+    else:
+        for k in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+            values[k] = ""
 
     if svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False)):
         values.setdefault("REDIS_HOST", "redis")
@@ -187,6 +219,7 @@ def _sync_project_env(
             adapter, "sync_env", project_path,
             extra_env={
                 "DL_PROJECT_NAME": name,
+                "DL_DB_ENGINE": db_engine,
                 "DL_HOST_UID": str(values.get("HOST_UID", os.getuid())),
                 "DL_HOST_GID": str(values.get("HOST_GID", os.getgid())),
             },
@@ -217,6 +250,7 @@ def _update_yaml_metadata(
     runtime_version: str | None,
     webserver: str | None,
     ports: dict[str, int],
+    db_engine: str | None = None,
 ) -> None:
     data = load_yaml(cfg_path) if cfg_path.is_file() else {"schema_version": 1}
     if isinstance(data.get("project"), dict):
@@ -240,6 +274,20 @@ def _update_yaml_metadata(
             data["webserver"]["type"] = webserver
         else:
             data["webserver"] = webserver
+    if db_engine is not None:
+        data["database"] = {"engine": db_engine}
+        if isinstance(data.get("services"), dict):
+            if db_engine == "postgres":
+                data["services"]["mariadb"] = {"enabled": False, "mode": "shared"}
+                data["services"]["postgres"] = {"enabled": True, "mode": "shared"}
+            elif db_engine == "mariadb":
+                data["services"]["mariadb"] = {"enabled": True, "mode": "shared"}
+                if "postgres" in data["services"]:
+                    data["services"]["postgres"] = {"enabled": False, "mode": "shared"}
+            elif db_engine == "none":
+                data["services"]["mariadb"] = {"enabled": False, "mode": "shared"}
+                if "postgres" in data["services"]:
+                    data["services"]["postgres"] = {"enabled": False, "mode": "shared"}
     if ports and (isinstance(data.get("ports"), dict) or not isinstance(data.get("project"), dict)):
         data["ports"] = dict(ports)
     save_yaml_atomic(cfg_path, data)
@@ -273,7 +321,7 @@ def cmd_infra(args: Any) -> int:
             print(f"{cname:24s} status={info['status']:10s} health={info['health']}")
         return 0
     if action == "up":
-        st = ensure_infra_up(tools=args.tools)
+        st = ensure_infra_up(tools=args.tools, postgres=args.postgres)
         for cname, info in st.items():
             print(f"{cname:24s} status={info['status']:10s} health={info['health']}")
         return 0
@@ -336,6 +384,12 @@ def cmd_create(args: Any) -> int:
     if ws not in allowed_ws:
         raise ValueError(f"Unsupported webserver '{ws}' for stack '{args.stack}'. Allowed: {', '.join(allowed_ws)}")
 
+    default_db = str(adapter.get("default_database") or "mariadb").lower()
+    allowed_dbs = [str(x).lower() for x in (adapter.get("allowed_databases") or [default_db])]
+    db_engine = (args.db or default_db).strip().lower()
+    if db_engine not in allowed_dbs:
+        raise ValueError(f"Unsupported database '{db_engine}' for stack '{args.stack}'. Allowed: {', '.join(allowed_dbs)}")
+
     modes = adapter.get("modes") or ["empty"]
     mode = args.mode or adapter.get("default_mode", modes[0])
     if mode not in modes:
@@ -376,6 +430,7 @@ def cmd_create(args: Any) -> int:
             "path": str(proj_path),
             "runtime": f"{rt_name}:{rt_ver}" if rt_name else "none",
             "webserver": ws,
+            "database": db_engine,
             "mode": mode,
             "ports": ports,
         }, indent=2))
@@ -384,23 +439,35 @@ def cmd_create(args: Any) -> int:
     # Copy template and write metadata
     _copy_template(adapter, proj_path)
     cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
-    _update_yaml_metadata(cfg_path, args.name, args.stack, rt_name, rt_ver, ws, ports)
+    _update_yaml_metadata(cfg_path, args.name, args.stack, rt_name, rt_ver, ws, ports, db_engine=db_engine)
     norm = normalize_project_config(load_yaml(cfg_path), adapter)
 
-    # Ensure shared infra up if adapter requires shared mariadb/redis
+    # Ensure ONLY required shared infra services are up (never recreate healthy unrelated containers)
     svcs = norm.get("services") or {}
     adapter_svcs = adapter.get("services") or {}
-    needs_mdb = svcs.get("mariadb", {}).get("enabled", adapter_svcs.get("mariadb", {}).get("enabled_default", False))
+    needs_mdb = db_engine == "mariadb"
+    needs_pg = db_engine == "postgres"
     needs_redis = svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False))
-    if needs_mdb or needs_redis:
-        ensure_infra_up(tools=args.tools)
+    ensure_infra_for_project(
+        needs_mariadb=needs_mdb,
+        needs_redis=needs_redis,
+        needs_postgres=needs_pg,
+        tools=args.tools,
+    )
 
-    db_name = sanitize_sql_name(args.name, "_db") if needs_mdb else None
-    db_user = sanitize_sql_name(args.name, "_user") if needs_mdb else None
-    db_pass = generate_secret(28) if needs_mdb else None
+    ensure_shared_cache_volumes(adapter, os.getuid(), os.getgid())
+
+    db_name = sanitize_sql_name(args.name, "_db") if (needs_mdb or needs_pg) else None
+    db_user = sanitize_sql_name(args.name, "_user") if (needs_mdb or needs_pg) else None
+    db_pass = generate_secret(28) if (needs_mdb or needs_pg) else None
     if needs_mdb and db_name and db_user and db_pass:
         create_project_db(db_name, db_user, db_pass)
         print(f"[OK] Created isolated MariaDB database '{db_name}' and user '{db_user}'.")
+    elif needs_pg and db_name and db_user and db_pass:
+        create_project_pg_db(db_name, db_user, db_pass)
+        print(f"[OK] Created isolated PostgreSQL database '{db_name}' and role '{db_user}'.")
+    else:
+        print(f"[INFO] Database engine set to 'none' (no database created for '{args.name}').")
 
     _sync_project_env(
         proj_path, adapter, norm, ports,
@@ -413,6 +480,7 @@ def cmd_create(args: Any) -> int:
         adapter, "post_create", proj_path,
         extra_env={
             "DL_PROJECT_NAME": args.name,
+            "DL_DB_ENGINE": db_engine,
             "DL_CREATE_MODE": mode,
             "DL_HOST_UID": str(os.getuid()),
             "DL_HOST_GID": str(os.getgid()),
@@ -500,9 +568,17 @@ def _start_project(name: str, tools: bool = False) -> int:
     entry, proj_path, adapter, norm = _require_registered(name)
     svcs = norm.get("services") or {}
     adapter_svcs = adapter.get("services") or {}
-    if svcs.get("mariadb", {}).get("enabled", adapter_svcs.get("mariadb", {}).get("enabled_default", False)) or \
-       svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False)):
-        ensure_infra_up(tools=tools)
+    db_engine = norm.get("db_engine") or "none"
+    needs_mdb = db_engine == "mariadb"
+    needs_pg = db_engine == "postgres"
+    needs_redis = svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False))
+    ensure_infra_for_project(
+        needs_mariadb=needs_mdb,
+        needs_redis=needs_redis,
+        needs_postgres=needs_pg,
+        tools=tools,
+    )
+    ensure_shared_cache_volumes(adapter, os.getuid(), os.getgid())
 
     ports = dict(entry.get("ports") or {})
     env = _sync_project_env(proj_path, adapter, norm, ports)
@@ -595,15 +671,28 @@ def cmd_archive(args: Any) -> int:
     archive_dir.mkdir(parents=True, exist_ok=True)
     dump_file: str | None = None
 
+    db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "mariadb"
     if args.dump_db:
-        db_name = env.get("DB_NAME", "")
-        if not db_name:
-            raise ValueError(f"DB_NAME is missing in {proj_path / '.env'}; cannot dump database.")
-        ts = utc_now().replace(":", "").replace("-", "")
-        out_path = archive_dir / f"{args.name}-{ts}.sql.gz"
-        dump_database_gz(db_name, out_path)
-        dump_file = str(out_path)
-        print(f"[OK] Database dumped to {out_path} (mode 0600, {out_path.stat().st_size} bytes).")
+        if db_engine == "none":
+            print(f"[INFO] Skipping database dump: project '{args.name}' uses db_engine=none.")
+        else:
+            db_name = env.get("DB_NAME", "")
+            if not db_name:
+                raise ValueError(f"DB_NAME is missing in {proj_path / '.env'}; cannot dump database.")
+            ensure_infra_for_project(
+                needs_mariadb=(db_engine == "mariadb"),
+                needs_postgres=(db_engine == "postgres"),
+            )
+            ts = utc_now().replace(":", "").replace("-", "")
+            out_path = archive_dir / f"{args.name}-{ts}.sql.gz"
+            dump_database_gz(
+                db_name, out_path,
+                db_engine=db_engine,
+                db_user=env.get("DB_USER") or None,
+                db_password=env.get("DB_PASSWORD") or None,
+            )
+            dump_file = str(out_path)
+            print(f"[OK] Database dumped ({db_engine}) to {out_path} (mode 0600, {out_path.stat().st_size} bytes).")
 
     # Remove ephemeral containers across ALL profiles & empty edge network (NEVER pass -v!)
     extra_p = [p for p in [env.get("COMPOSE_PROFILES", ""), *(adapter.get("allowed_webservers") or [])] if p]
@@ -616,6 +705,7 @@ def cmd_archive(args: Any) -> int:
         "archived_at": utc_now(),
         "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
         "webserver": norm.get("webserver"),
+        "db_engine": db_engine,
         "required_extensions": norm.get("runtime_extensions", []),
         "ports": entry.get("ports", {}),
         "dump_file": dump_file,
@@ -640,14 +730,37 @@ def cmd_restore(args: Any) -> int:
         if not ok:
             raise ValueError(f"Port conflict restoring '{args.name}' ({pname}={pval}): {reason}")
 
+    db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "mariadb"
     if args.restore_db:
+        if db_engine == "none":
+            raise ValueError(f"Project '{args.name}' uses db_engine=none; cannot restore a database dump.")
+        meta_path = proj_path / ".dockerlab" / "archive-meta.json"
+        if meta_path.is_file():
+            try:
+                ameta = json.loads(meta_path.read_text(encoding="utf-8"))
+                meta_engine = str(ameta.get("db_engine") or "").strip().lower()
+                if meta_engine and meta_engine != db_engine:
+                    raise ValueError(
+                        f"Database engine mismatch: archive-meta.json recorded '{meta_engine}', "
+                        f"but project '{args.name}' is configured for '{db_engine}'."
+                    )
+            except json.JSONDecodeError:
+                pass
         dump_path = Path(args.restore_db).expanduser().resolve()
         db_name = env.get("DB_NAME", "")
         if not db_name:
             raise ValueError("DB_NAME missing in .env; cannot restore database.")
-        ensure_infra_up(tools=False)
-        restore_database_gz(db_name, dump_path)
-        print(f"[OK] Restored database '{db_name}' from {dump_path}.")
+        ensure_infra_for_project(
+            needs_mariadb=(db_engine == "mariadb"),
+            needs_postgres=(db_engine == "postgres"),
+        )
+        restore_database_gz(
+            db_name, dump_path,
+            db_engine=db_engine,
+            db_user=env.get("DB_USER") or None,
+            db_password=env.get("DB_PASSWORD") or None,
+        )
+        print(f"[OK] Restored {db_engine} database '{db_name}' from {dump_path}.")
 
     if args.no_start:
         entry["state"] = "configured"
@@ -660,10 +773,11 @@ def cmd_restore(args: Any) -> int:
 
 
 def cmd_delete(args: Any) -> int:
-    entry, proj_path, adapter, _ = _require_registered(args.name)
+    entry, proj_path, adapter, norm = _require_registered(args.name)
     if args.confirm != args.name:
         raise ValueError(f"Explicit confirmation required: pass --confirm {args.name}")
     env = read_env_file(proj_path / ".env")
+    db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "mariadb"
     compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
     edge_network = f"dl-edge-{args.name}"
     extra_p = [p for p in [env.get("COMPOSE_PROFILES", ""), *(adapter.get("allowed_webservers") or [])] if p]
@@ -673,7 +787,7 @@ def cmd_delete(args: Any) -> int:
         verify_project_torn_down(compose_project, edge_network)
         entry["state"] = "configured"
         upsert_project(entry)
-        print(f"[OK] Deleted runtime containers/edge network for '{args.name}' (source, DB, and registry entry preserved).")
+        print(f"[OK] Deleted runtime containers/edge network for '{args.name}' (source, DB [{db_engine}], and registry entry preserved).")
         return 0
 
     if args.purge_all:
@@ -681,7 +795,8 @@ def cmd_delete(args: Any) -> int:
         verify_project_torn_down(compose_project, edge_network)
         shutil.rmtree(proj_path, ignore_errors=False)
         remove_project(args.name)
-        print(f"[OK] Removed runtime, directory ({proj_path}), and registry entry for '{args.name}'. Shared DB volumes were NOT deleted.")
+        db_note = "No database volume touched (db_engine=none)." if db_engine == "none" else f"Shared {db_engine} volume and database were NOT deleted."
+        print(f"[OK] Removed runtime, directory ({proj_path}), and registry entry for '{args.name}'. {db_note}")
         return 0
 
     raise ValueError("Specify either --runtime-only or --purge-all together with --confirm <name>.")
@@ -721,6 +836,7 @@ def cmd_status(args: Any) -> int:
         "path": str(proj_path),
         "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
         "webserver": norm.get("webserver"),
+        "db_engine": norm.get("db_engine"),
         "ports": ports,
         "containers": [
             {"name": r.get("Name"), "service": r.get("Service"), "state": r.get("State"), "status": r.get("Status")}

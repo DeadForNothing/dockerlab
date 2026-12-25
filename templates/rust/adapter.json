@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "stack": "rust",
+  "description": "Modular Rust (std/Axum/Actix/Worker on rust:1.100.1-bookworm — template ready)",
+  "projects_dir": "~/Projects/other",
+  "compose_file": "compose.yml",
+  "config_file": "dockerlab.yml",
+  "env_example": ".env.example",
+  "rust_image": "rust:1.100.1-bookworm",
+  "default_runtime": {
+    "name": "rust",
+    "version": "1.100.1",
+    "version_env_key": "RUST_VERSION",
+    "supported_versions": ["1.100.1"],
+    "service": "app"
+  },
+  "allowed_webservers": ["none"],
+  "default_webserver": "none",
+  "default_database": "mariadb",
+  "allowed_databases": ["mariadb", "postgres", "none"],
+  "shared_cache_volumes": [
+    {
+      "name": "dockerlab_cargo_cache",
+      "mount": "/cargo-cache",
+      "image": "rust:1.100.1-bookworm",
+      "component": "rust-cache"
+    }
+  ],
+  "ports": [
+    {
+      "name": "app",
+      "env_key": "APP_PORT",
+      "default": 8084,
+      "primary": true
+    }
+  ],
+  "url_env_keys": [],
+  "services": {
+    "mariadb": {
+      "enabled_default": true,
+      "mode": "shared"
+    },
+    "redis": {
+      "enabled_default": true,
+      "mode": "shared",
+      "prefix_env": "REDIS_PREFIX",
+      "db_index_env": "REDIS_DATABASE"
+    }
+  },
+  "secrets": ["APP_SECRET"],
+  "modes": ["fresh", "empty"],
+  "default_mode": "fresh",
+  "healthcheck": {
+    "path": "/healthz",
+    "expected_codes": [200]
+  },
+  "hooks": {
+    "post_create": "adapter.sh post_create",
+    "sync_env": "adapter.sh sync_env",
+    "post_start": "adapter.sh post_start",
+    "check": "adapter.sh check",
+    "build": "adapter.sh build",
+    "test": "adapter.sh test",
+    "clean-target": "adapter.sh clean-target",
+    "shell": "adapter.sh shell"
+  }
+}

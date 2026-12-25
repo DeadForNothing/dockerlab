@@ -1,0 +1,9 @@
+.env
+*.env
+!.env.example
+src/.env
+src/target/
+*.sql
+*.sql.gz
+*.log
+.dockerlab/

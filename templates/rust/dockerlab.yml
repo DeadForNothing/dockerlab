@@ -1,0 +1,36 @@
+schema_version: 1
+name: rust-app
+stack: rust
+domain: rust-app.local
+
+runtimes:
+  rust:
+    version: "1.100.1"
+    extensions: []
+
+webserver:
+  type: none
+
+# Optional extra profiles toggled from dockerlab.yml (then `dev sync` + `dev restart`):
+#   - worker   (background worker reusing rust:1.100.1-bookworm)
+profiles: []
+
+ports:
+  app: 8084
+
+services:
+  mariadb:
+    enabled: true
+    mode: shared
+  redis:
+    enabled: true
+    mode: shared
+    db_index: 0
+    prefix_ref: REDIS_PREFIX
+
+healthcheck:
+  path: /healthz
+
+archive:
+  dump_database: true
+  keep_last_dumps: 3

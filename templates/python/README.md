@@ -7,9 +7,13 @@
 ## ساخت پروژه جدید با `dev` CLI
 ```bash
 dev create python my-api --mode fresh
+# انتخاب دیتابیس (پیش‌فرض mariadb):
+dev create python my-api --db postgres
+dev create python my-api --db none
 # یا برای کلون سورس آماده (Django / FastAPI / اسکریپت):
 dev create python my-api --mode empty
 ```
+> **نکته PostgreSQL:** در حالت `--db postgres` مقدار `DATABASE_URL=postgresql://...` در `src/.env` تولید می‌شود؛ برای اتصال از برنامه پایتون درایور **`psycopg[binary]`** (یا `asyncpg`) را به `src/requirements.txt` اضافه کرده و `dev run my-api install` بزنید.
 
 ## افزودن پکیج بدون Rebuild Image
 1. پکیج را به `src/requirements.txt` اضافه کنید.

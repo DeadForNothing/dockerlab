@@ -1,0 +1,36 @@
+schema_version: 1
+name: go-app
+stack: go
+domain: go-app.local
+
+runtimes:
+  go:
+    version: "1.27.5"
+    extensions: []
+
+webserver:
+  type: none
+
+# Optional extra profiles toggled from dockerlab.yml (then `dev sync` + `dev restart`):
+#   - worker   (background worker reusing golang:1.27.5-alpine)
+profiles: []
+
+ports:
+  app: 8080
+
+services:
+  mariadb:
+    enabled: true
+    mode: shared
+  redis:
+    enabled: true
+    mode: shared
+    db_index: 0
+    prefix_ref: REDIS_PREFIX
+
+healthcheck:
+  path: /healthz
+
+archive:
+  dump_database: true
+  keep_last_dumps: 3

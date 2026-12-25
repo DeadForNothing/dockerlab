@@ -64,14 +64,38 @@ def read_kv(p):
     return d
 
 r = read_kv(root_env_path)
+db_engine = (r.get("DB_ENGINE") or ("postgres" if r.get("DB_PORT") == "5432" else "mariadb")).strip().lower()
+if db_engine == "postgres":
+    db_updates = {
+        "DB_CONNECTION": "pgsql",
+        "DB_HOST": r.get("DB_HOST", "postgres"),
+        "DB_PORT": r.get("DB_PORT", "5432"),
+        "DB_DATABASE": r.get("DB_NAME", ""),
+        "DB_USERNAME": r.get("DB_USER", ""),
+        "DB_PASSWORD": r.get("DB_PASSWORD", ""),
+    }
+elif db_engine == "none":
+    db_updates = {
+        "DB_CONNECTION": "",
+        "DB_HOST": "",
+        "DB_PORT": "",
+        "DB_DATABASE": "",
+        "DB_USERNAME": "",
+        "DB_PASSWORD": "",
+    }
+else:
+    db_updates = {
+        "DB_CONNECTION": "mysql",
+        "DB_HOST": r.get("DB_HOST", "mariadb"),
+        "DB_PORT": r.get("DB_PORT", "3306"),
+        "DB_DATABASE": r.get("DB_NAME", ""),
+        "DB_USERNAME": r.get("DB_USER", ""),
+        "DB_PASSWORD": r.get("DB_PASSWORD", ""),
+    }
+
 updates = {
     "APP_URL": r.get("APP_URL", f"http://127.0.0.1:{r.get('APP_PORT', '8083')}"),
-    "DB_CONNECTION": "mysql",
-    "DB_HOST": r.get("DB_HOST", "mariadb"),
-    "DB_PORT": r.get("DB_PORT", "3306"),
-    "DB_DATABASE": r.get("DB_NAME", ""),
-    "DB_USERNAME": r.get("DB_USER", ""),
-    "DB_PASSWORD": r.get("DB_PASSWORD", ""),
+    **db_updates,
     "REDIS_CLIENT": "phpredis",
     "REDIS_HOST": r.get("REDIS_HOST", "redis"),
     "REDIS_PORT": r.get("REDIS_PORT", "6379"),

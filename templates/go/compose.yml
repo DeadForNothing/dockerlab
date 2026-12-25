@@ -1,0 +1,110 @@
+# DockerLab Modular Go Template (net/http, Gin, Fiber, Echo, Chi)
+# No custom per-project image — reuses pinned golang:1.27.5-alpine and shared mod/build cache volumes.
+#
+# Stop safely (NEVER pass -v): docker compose down
+
+name: ${COMPOSE_PROJECT_NAME:-dl-go-app}
+
+services:
+  app:
+    image: ${GO_IMAGE:-golang:1.27.5-alpine}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-go-app}"
+      com.dockerlab.component: "go-app"
+      com.dockerlab.type: "go"
+    environment:
+      HOME: /tmp
+      GOPATH: /go-cache
+      GOMODCACHE: /go-cache/pkg/mod
+      GOCACHE: /go-cache/build
+      GO_ENV: development
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${APP_CMD:-}" ]; then
+          exec sh -c "${APP_CMD}";
+        elif [ -f /app/go.mod ]; then
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy;
+          exec go run .;
+        else
+          echo "[go] Empty mode: clone your project into src/ (and set APP_CMD/APP_INTERNAL_PORT in .env if needed). Waiting...";
+          exec sleep infinity;
+        fi
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:${APP_INTERNAL_PORT:-8080}"
+    volumes:
+      - ./src:/app
+      - go_mod_cache:/go-cache/pkg/mod
+      - go_build_cache:/go-cache/build
+    networks:
+      edge:
+        aliases:
+          - app
+      dockerlab-services: {}
+
+  worker:
+    image: ${GO_IMAGE:-golang:1.27.5-alpine}
+    profiles: ["worker"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    depends_on:
+      - app
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-go-app}"
+      com.dockerlab.component: "worker"
+      com.dockerlab.type: "go"
+    environment:
+      HOME: /tmp
+      GOPATH: /go-cache
+      GOMODCACHE: /go-cache/pkg/mod
+      GOCACHE: /go-cache/build
+      GO_ENV: development
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${WORKER_CMD:-}" ]; then
+          exec sh -c "${WORKER_CMD}";
+        elif [ -f /app/cmd/worker/main.go ]; then
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy;
+          exec go run ./cmd/worker;
+        else
+          echo "[go-worker] No cmd/worker/main.go or WORKER_CMD configured. Waiting...";
+          exec sleep infinity;
+        fi
+    volumes:
+      - ./src:/app
+      - go_mod_cache:/go-cache/pkg/mod
+      - go_build_cache:/go-cache/build
+    networks:
+      - edge
+      - dockerlab-services
+
+volumes:
+  # Shared across Go projects; adapter.sh creates them with 1000:1000 ownership before first run.
+  go_mod_cache:
+    external: true
+    name: dockerlab_go_mod_cache
+  go_build_cache:
+    external: true
+    name: dockerlab_go_build_cache
+
+networks:
+  edge:
+    name: dl-edge-${PROJECT_NAME:-go-app}
+    driver: bridge
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-go-app}"
+      com.dockerlab.role: "edge"
+  # External shared services network (never removed by project `compose down`)
+  dockerlab-services:
+    external: true
+    name: dockerlab-services

@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "stack": "go",
+  "description": "Modular Go (net/http, Gin, Fiber, Echo on golang:1.27.5-alpine — template ready)",
+  "projects_dir": "~/Projects/other",
+  "compose_file": "compose.yml",
+  "config_file": "dockerlab.yml",
+  "env_example": ".env.example",
+  "go_image": "golang:1.27.5-alpine",
+  "default_runtime": {
+    "name": "go",
+    "version": "1.27.5",
+    "version_env_key": "GO_VERSION",
+    "supported_versions": ["1.27.5"],
+    "service": "app"
+  },
+  "allowed_webservers": ["none"],
+  "default_webserver": "none",
+  "default_database": "mariadb",
+  "allowed_databases": ["mariadb", "postgres", "none"],
+  "shared_cache_volumes": [
+    {
+      "name": "dockerlab_go_mod_cache",
+      "mount": "/go-cache/pkg/mod",
+      "image": "golang:1.27.5-alpine",
+      "component": "go-cache"
+    },
+    {
+      "name": "dockerlab_go_build_cache",
+      "mount": "/go-cache/build",
+      "image": "golang:1.27.5-alpine",
+      "component": "go-cache"
+    }
+  ],
+  "ports": [
+    {
+      "name": "app",
+      "env_key": "APP_PORT",
+      "default": 8080,
+      "primary": true
+    }
+  ],
+  "url_env_keys": [],
+  "services": {
+    "mariadb": {
+      "enabled_default": true,
+      "mode": "shared"
+    },
+    "redis": {
+      "enabled_default": true,
+      "mode": "shared",
+      "prefix_env": "REDIS_PREFIX",
+      "db_index_env": "REDIS_DATABASE"
+    }
+  },
+  "secrets": ["APP_SECRET"],
+  "modes": ["fresh", "empty"],
+  "default_mode": "fresh",
+  "healthcheck": {
+    "path": "/healthz",
+    "expected_codes": [200]
+  },
+  "hooks": {
+    "post_create": "adapter.sh post_create",
+    "sync_env": "adapter.sh sync_env",
+    "post_start": "adapter.sh post_start",
+    "tidy": "adapter.sh tidy",
+    "build": "adapter.sh build",
+    "test": "adapter.sh test",
+    "shell": "adapter.sh shell"
+  }
+}
