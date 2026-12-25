@@ -1,42 +1,72 @@
-# قالب ماژولار Node.js در DockerLab (Express / Fastify / NestJS / Next.js / Nuxt / React/Vite)
+# DockerLab Node.js Template
 
-این قالب از ایمیج محلی پین‌شده **`node:24.24.0-alpine`** استفاده می‌کند (بدون نیاز به دانلود یا ساخت Image جدید) و وابستگی‌های هر پروژه داخل `./src/node_modules` با مالکیت `1000:1000` نگهداری می‌شوند.
+[English](#english) | [فارسی](#فارسی)
 
-## ساخت پروژه جدید با `dev` CLI
+---
+
+# English
+
+Modular Node.js template (Express, Fastify, NestJS, Next.js, Nuxt, standalone React/Vite) running on pinned **`node:24.24.0-alpine`**. Dependencies live in `./src/node_modules` (`1000:1000`) — no per-project image builds.
+
+## Create a New Project (`v2.0.0`)
 ```bash
 dev create node my-node-app --mode fresh
-# یا برای کلون سورس آماده (Next.js / Nuxt / NestJS / React+Vite):
-dev create node my-node-app --mode empty
+dev create node my-fe --db none
+dev create node my-pg --db postgres --db-version 17.12-alpine
+dev create node my-existing --mode empty
 ```
 
-## نمونه تنظیمات `APP_CMD` و `APP_INTERNAL_PORT` در `.env` ریشه پروژه
+## Framework `APP_CMD` / `APP_INTERNAL_PORT` Presets (Root `.env`)
 
-| فریم‌ورک | `APP_INTERNAL_PORT` | `APP_CMD` پیشنهادی |
-|---|---|---|
-| **Express / Fastify (ESM)** | `3000` | `npm run dev` (یا `node --watch --env-file-if-exists=.env server.mjs`) |
+| Framework | `APP_INTERNAL_PORT` | Suggested `APP_CMD` |
+| :--- | :---: | :--- |
+| **Express / Fastify (ESM)** | `3000` | `npm run dev` (or `node --watch --env-file-if-exists=.env server.mjs`) |
 | **NestJS** | `3000` | `npm run start:dev` |
 | **Next.js** | `3000` | `npx next dev -H 0.0.0.0 -p 3000` |
 | **Nuxt** | `3000` | `npx nuxi dev --host 0.0.0.0 --port 3000` |
-| **React / Vite مستقل** | `5173` | `npx vite --host 0.0.0.0 --port 5173` |
+| **Standalone React / Vite** | `5173` | `npx vite --host 0.0.0.0 --port 5173` |
 
-> **نکته امنیت برای پروژه‌های فرانت‌اند خالص (React/Vite بدون DB/Redis):** در `dockerlab.yml` سرویس‌های `mariadb` و `redis` را `enabled: false` کنید و در `compose.yml` پروژه اتصال `dockerlab-services` را حذف نمایید تا کانتینر فرانت‌اند به دیتابیس و Redis مشترک دسترسی نداشته باشد.
-
-## فعال/غیرفعال‌کردن پروفایل `worker`
-در `dockerlab.yml`:
-```yaml
-profiles:
-  - worker
-```
-```bash
-dev sync my-node-app
-dev restart my-node-app
-```
-
-## دستورات کاربردی
+## Optional `worker` Profile & Hooks
+Add `profiles: [worker]` in `dockerlab.yml` and run `dev sync my-node-app && dev restart my-node-app`.
 ```bash
 dev run my-node-app install
 dev run my-node-app build
 dev run my-node-app test
 dev run my-node-app shell
 ```
-- **هرگز از `docker compose down -v` استفاده نکنید.**
+- **Pure frontend isolation:** For frontend-only apps (React/Vite without DB/Redis), set `enabled: false` for services in `dockerlab.yml` and remove `dockerlab-services` from the project's `compose.yml`.
+- **Safety:** NEVER run `docker compose down -v`.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+قالب ماژولار Node.js (Express، Fastify، NestJS، Next.js، Nuxt و React/Vite مستقل) روی ایمیج پین‌شده **`node:24.24.0-alpine`**. وابستگی‌ها داخل `./src/node_modules` با مالکیت `1000:1000` نگهداری می‌شوند.
+
+## ساخت پروژه جدید (`v2.0.0`)
+
+- پروژه جدید: `dev create node my-node-app --mode fresh`
+- فرانت‌اند بدون دیتابیس: `dev create node my-fe --db none`
+- با دیتابیس ایزوله `local-db`: `dev create node my-pg --db postgres --db-version 17.12-alpine`
+- کلون سورس آماده: `dev create node my-existing --mode empty`
+
+## تنظیمات پیشنهادی فریم‌ورک‌ها در `.env` ریشه
+
+| فریم‌ورک | `APP_INTERNAL_PORT` | `APP_CMD` پیشنهادی |
+| :--- | :---: | :--- |
+| **Express / Fastify (ESM)** | `3000` | `npm run dev` |
+| **NestJS** | `3000` | `npm run start:dev` |
+| **Next.js** | `3000` | `npx next dev -H 0.0.0.0 -p 3000` |
+| **Nuxt** | `3000` | `npx nuxi dev --host 0.0.0.0 --port 3000` |
+| **React / Vite مستقل** | `5173` | `npx vite --host 0.0.0.0 --port 5173` |
+
+## پروفایل `worker`، هوک‌ها و ایمنی
+
+- فعال‌سازی `worker`: افزودن `profiles: [worker]` در `dockerlab.yml` و اجرای `dev sync` + `dev restart`.
+- هوک‌ها: `install`، `build`، `test` و `shell` (`dev run my-node-app <hook>`).
+- برای پروژه‌های فرانت‌اند خالص، اتصال `dockerlab-services` را از `compose.yml` پروژه بردارید.
+- هرگز `docker compose down -v` اجرا نکنید.
+
+</div>

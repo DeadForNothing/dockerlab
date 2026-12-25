@@ -1,11 +1,40 @@
 # DockerLab PHP Runtime (`8.3`, `8.4`, `8.5`)
 
-> **معماری فعال (v1):** از **`Dockerfile`** واحد، **`scripts/build.sh`** و **`scripts/verify.sh`** استفاده می‌شود و فقط **۳ Image رسمی** نگهداری می‌شوند: `dockerlab/php:8.3`، `dockerlab/php:8.4` و `dockerlab/php:8.5` (همراه تمام اکستنشن‌های Core + `redis`، `imagick`، `soap`، `xdebug` با پیش‌فرض `XDEBUG_MODE=off` و Composer).  
-> فایل‌های قدیمی سیستم Profileمحور به `archive/legacy-php-profiles/` منتقل شده‌اند (سه مورد `Dockerfile.profile`، `profiles/` و `scripts/resolve-profile.sh` فعلاً به‌دلیل ارجاع داخل `common.sh`/`clean.sh` باقی مانده‌اند). متن پایین صرفاً به‌عنوان مرجع تاریخی سیستم قبلی حفظ شده است.
+[English](#english) | [فارسی](#فارسی)
 
 ---
 
-# (مرجع تاریخی) DockerLab PHP Feature Profile System
+# English
+
+Active architecture (**`v2.0.0`**): DockerLab maintains **three canonical shared PHP images** built from a single `Dockerfile`, `scripts/build.sh`, and `scripts/verify.sh`:
+- `dockerlab/php:8.3`
+- `dockerlab/php:8.4`
+- `dockerlab/php:8.5`
+
+Each image includes all core extensions (conditionally handling bundled `Zend OPcache` on PHP 8.5), `redis`, `imagick` (with WebP), `soap`, `xdebug` (default `XDEBUG_MODE=off`), and Composer. Projects switch versions safely via `dev upgrade <project> php --version <8.x>` (with `composer.json` checks and automatic rollback).
+
+Legacy profile-based files were moved to `archive/legacy-php-profiles/`. The historical section below is preserved for reference.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+معماری فعال (**`v2.0.0`**): در DockerLab فقط از **`Dockerfile`** واحد، **`scripts/build.sh`** و **`scripts/verify.sh`** استفاده می‌شود و **۳ Image رسمی مشترک** نگهداری می‌گردد:
+- `dockerlab/php:8.3`
+- `dockerlab/php:8.4`
+- `dockerlab/php:8.5`
+
+همه اکستنشن‌های Core (با بررسی شرطی `Zend OPcache` در PHP 8.5)، `redis`، `imagick` (با WebP)، `soap`، `xdebug` (پیش‌فرض خاموش `XDEBUG_MODE=off`) و Composer در همان ایمیج‌ها نصب هستند. برای تغییر نسخه یک پروژه از `dev upgrade <project> php --version <8.x>` (با گارد `composer.json` و Rollback خودکار) استفاده کنید.
+
+فایل‌های قدیمی سیستم Profileمحور به `archive/legacy-php-profiles/` منتقل شده‌اند (بخش پایین صرفاً مرجع تاریخی سیستم قبلی است).
+
+</div>
+
+---
+
+# (Historical Reference) DockerLab PHP Feature Profile System
 
 A modular, manifest-driven Docker image builder and lifecycle manager for **PHP 8.3**, **PHP 8.4**, and **PHP 8.5** (`php:<version>-fpm-bookworm`).
 

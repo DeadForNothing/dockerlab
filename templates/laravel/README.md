@@ -1,48 +1,86 @@
-# قالب ماژولار Laravel در DockerLab (با پشتیبانی اختیاری Vite / Inertia+React / Queue / Scheduler)
+# DockerLab Laravel Template
 
-این قالب بدون ساخت Image سفارشی، از همان Imageهای رسمی `dockerlab/php:{8.3,8.4,8.5}`، `dockerlab/nginx:stable`، `dockerlab/apache:stable` و ایمیج پین‌شده `node:24.24.0-alpine` (فقط در صورت فعال‌کردن پروفایل `vite`) استفاده می‌کند.
+[English](#english) | [فارسی](#فارسی)
 
-## ساخت پروژه جدید با `dev` CLI
+---
+
+# English
+
+Modular Laravel stack template using shared `dockerlab/php:{8.3,8.4,8.5}` images, **official pinned `nginx:*-alpine` / `httpd:*-alpine` images with read-only config mounts**, and pinned `node:24.24.0-alpine` (only when `vite` profile is enabled).
+
+## Create a New Project (`v2.0.0`)
 ```bash
 dev create laravel my-app --runtime-version 8.4 --web nginx --mode fresh
-# یا برای کلون سورس آماده داخل src/:
-dev create laravel my-app --mode empty
+dev create laravel my-pg --db postgres --mode fresh
+dev create laravel my-local --db postgres --db-version 17.12-alpine --mode fresh
+dev create laravel my-existing --mode empty
 ```
 
-## فعال/غیرفعال‌کردن `vite`، `queue` و `scheduler`
-فقط داخل `dockerlab.yml` لیست `profiles` را ویرایش کنید و اجرا نمایید:
+## Optional Profiles (`vite`, `queue`, `scheduler`)
+Edit `profiles:` in `dockerlab.yml`, then run `dev sync my-app && dev restart my-app`:
 ```yaml
 profiles:
   - vite
   - queue
   - scheduler
 ```
-```bash
-dev sync my-app
-dev restart my-app
-```
-با حذف هر پروفایل از `dockerlab.yml` و اجرای مجدد `dev sync` + `dev restart`، کانتینر مربوطه به‌صورت خودکار حذف می‌شود.
 
-## تنظیمات `vite.config.js` برای HMR پشت Docker (پروژه‌های Inertia + React)
+## Vite HMR Behind Docker (Inertia + React)
 ```js
 server: {
     host: '0.0.0.0',
     port: Number(process.env.VITE_PORT || 5173),
     strictPort: true,
-    hmr: {
-        host: '127.0.0.1',
-    },
+    hmr: { host: '127.0.0.1' },
 },
 ```
 
-## دستورات کاربردی
+## Useful Commands
 ```bash
 dev run my-app migrate
 dev run my-app optimize-clear
 dev run my-app test
 dev run my-app npm-build
-dev exec my-app php -- composer require inertiajs/inertia-laravel
+dev service add redis my-app
+dev web switch my-app apache
+dev upgrade my-app php --version 8.5
+dev upgrade my-app web --tag 1.31.11-alpine
 ```
 
-- **دو فایل `.env`:** فایل ریشه `.env` فقط تنظیمات Docker Compose را نگه می‌دارد؛ فایل `src/.env` مخصوص Laravel است. هنگام `dev sync` فقط کلیدهای زیرساختی (`DB_*`, `REDIS_*`, `APP_URL`) داخل `src/.env` هم‌گام می‌شوند و **`APP_KEY` و متغیرهای سفارشی دست‌نخورده می‌مانند**.
-- **توقف امن:** **هرگز از `docker compose down -v` استفاده نکنید.**
+- **Two `.env` files:** Root `.env` holds Compose config; `src/.env` belongs to Laravel. `dev sync` updates only infra keys (`DB_*`, `REDIS_*`, `APP_URL`) and preserves `APP_KEY` and custom variables.
+- **OPcache:** `opcache.revalidate_freq = 0` is configured in `config/php-override.ini`.
+- **Safety:** NEVER run `docker compose down -v`.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+قالب ماژولار Laravel در DockerLab که از ایمیج‌های مشترک `dockerlab/php:{8.3,8.4,8.5}`، **ایمیج‌های رسمی پین‌شده `nginx:*-alpine` و `httpd:*-alpine` با mount فقط-خواندنی** و `node:24.24.0-alpine` (فقط هنگام فعال‌بودن `vite`) استفاده می‌کند.
+
+## ساخت پروژه جدید (`v2.0.0`)
+
+- پروژه جدید: `dev create laravel my-app --runtime-version 8.4 --web nginx --mode fresh`
+- با PostgreSQL مشترک: `dev create laravel my-pg --db postgres --mode fresh`
+- با PostgreSQL ایزوله `local-db`: `dev create laravel my-local --db postgres --db-version 17.12-alpine --mode fresh`
+- کلون سورس آماده: `dev create laravel my-existing --mode empty`
+
+## پروفایل‌های اختیاری (`vite`، `queue`، `scheduler`)
+
+در `dockerlab.yml` فهرست `profiles` را ویرایش کرده و سپس `dev sync my-app && dev restart my-app` را اجرا کنید. با حذف هر پروفایل، کانتینر مربوطه به‌صورت خودکار حذف می‌شود.
+
+## دستورات کاربردی
+
+- `dev run my-app migrate`، `optimize-clear`، `test` و `npm-build`
+- `dev service add redis my-app` (افزودن Redis بدون بازنویسی `APP_KEY`)
+- `dev web switch my-app apache` و `dev upgrade my-app web --tag 1.31.11-alpine`
+- `dev upgrade my-app php --version 8.5` (با بررسی `composer.json` و Rollback خودکار)
+
+## نکات مهم
+
+- فایل ریشه `.env` فقط برای Compose است و `src/.env` مخصوص Laravel. در `dev sync` مقدار `APP_KEY` و کلیدهای سفارشی دست‌نخورده می‌مانند.
+- `opcache.revalidate_freq = 0` در `config/php-override.ini` تنظیم شده است.
+- هرگز `docker compose down -v` اجرا نکنید.
+
+</div>

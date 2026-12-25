@@ -1,72 +1,64 @@
-# قالب ماژولار Go در DockerLab (`templates/go/`)
+# DockerLab Go Template
 
-> **وضعیت:** **تست‌شده زنده End-to-End** روی `golang:1.27.5-alpine` (همراه `--db postgres`، کش مشترک `1000:1000`، `pg_dump`/`psql` و JSON فارسی).
+[English](#english) | [فارسی](#فارسی)
 
-این قالب از ایمیج رسمی و پین‌شده `golang:1.27.5-alpine` بدون ساخت ایمیج اختصاصی برای هر پروژه استفاده می‌کند.
+---
 
-## ساخت پروژه جدید
+# English
 
+Modular Go template live-tested end-to-end on pinned **`golang:1.27.5-alpine`** with shared mod/build cache volumes (`1000:1000`), PostgreSQL 18 shared or PostgreSQL 17 isolated `local-db`, and `pg_dump`/`psql` snapshot/archive support.
+
+## Create a New Project (`v2.0.0`)
 ```bash
-dev create go my-go-api              # پیش‌فرض mariadb — اسکلت پایه net/http با /healthz
-dev create go my-go-api --db postgres # ساخت خودکار DB/Role در PostgreSQL 18 + DATABASE_URL
-dev create go my-go-api --db none     # بدون دیتابیس
-dev create go my-go-api --mode empty  # خالی برای کلون کردن ریپوی GitHub در src/
+dev create go my-go-api                                     # default: shared mariadb
+dev create go my-go-pg --db postgres                        # shared PostgreSQL 18 + DATABASE_URL
+dev create go my-go-pg17 --db postgres --db-version 17.12-alpine  # isolated local-db (mount: /var/lib/postgresql/data)
+dev create go my-go-none --db none
+dev create go my-go-existing --mode empty
 ```
 
-## Hookهای کاربردی
-
+## Hooks & Shared Cache Volumes
 ```bash
-dev run my-go-api tidy    # go mod tidy (با حذف خودکار متغیرهای پروکسی میزبان)
-dev run my-go-api build   # go build ./...
-dev run my-go-api test    # go test ./...
-dev run my-go-api shell   # ورود به شل کانتینر app
+dev run my-go-api tidy
+dev run my-go-api build
+dev run my-go-api test
+dev run my-go-api shell
 ```
-
-## کش مشترک Go و مالکیت `1000:1000`
-
-برای جلوگیری از دانلود تکراری ماژول‌ها بین پروژه‌ها، دو Volume مشترک در نظر گرفته شده است:
+Shared cache volumes (ownership `1000:1000` initialized automatically by `adapter.sh`):
 - `dockerlab_go_mod_cache` → `/go-cache/pkg/mod`
 - `dockerlab_go_build_cache` → `/go-cache/build`
 
-هوک `adapter.sh` هنگام ساخت/همگام‌سازی، این Volumeها را ایجاد و مالکیت آن‌ها را روی `${HOST_UID}:${HOST_GID}` (`1000:1000`) تنظیم می‌کند تا کاربر غیرریشه بدون خطای Permission کار کند.
+## Hot-Reload (`air`) & Optional `worker` Profile
+- Install `air` into the shared cache volume and set `APP_CMD=go run github.com/air-verse/air@latest` in root `.env`, then `dev restart my-go-api`.
+- Enable the optional `worker` profile in `dockerlab.yml` (`profiles: [worker]`) and run `dev sync my-go-api && dev restart my-go-api`.
+- **Safety:** NEVER run `docker compose down -v`.
 
-اگر Volumeها را دستی ساختید، یک‌بار مالکیت آن‌ها را اصلاح کنید:
+---
 
-```bash
-docker run --rm --user 0:0 \
-  -v dockerlab_go_mod_cache:/go-cache/pkg/mod \
-  -v dockerlab_go_build_cache:/go-cache/build \
-  golang:1.27.5-alpine chown -R 1000:1000 /go-cache/pkg/mod /go-cache/build
-```
+<div dir="rtl" align="right">
 
-## تنظیم Hot-reload با `air`
+# فارسی
 
-برای reload خودکار در توسعه محلی:
-1. ابزار `air` را داخل Volume کش مشترک نصب کنید (در `GOPATH/bin`) یا با `go run github.com/air-verse/air@latest` اجرا کنید.
-2. فایل `.env` ریشه پروژه را ویرایش کرده و تنظیم کنید:
-   ```env
-   APP_CMD=go run github.com/air-verse/air@latest
-   ```
-3. سپس `dev restart my-go-api` را اجرا کنید.
+قالب ماژولار Go تست‌شده زنده End-to-End روی **`golang:1.27.5-alpine`** همراه Volumeهای کش مشترک (`1000:1000`)، پشتیبانی از PostgreSQL 18 مشترک و PostgreSQL 17 ایزوله (`local-db`) و بکاپ/بازیابی `pg_dump`/`psql`.
 
-## استفاده با PostgreSQL
+## ساخت پروژه جدید (`v2.0.0`)
 
-کافی است هنگام ساخت پروژه فلگ `--db postgres` را بدهید تا CLI به‌صورت خودکار سرویس `dockerlab-postgres` را (بدون دست‌زدن به سرویس‌های دیگر) بالا بیاورد، دیتابیس و Role مجزا بسازد، `DATABASE_URL=postgresql://...` را در `src/.env` بنویسد و در `dev archive --dump-db` / `dev restore --restore-db` از `pg_dump`/`psql` استفاده کند:
+- پیش‌فرض (`mariadb` مشترک): `dev create go my-go-api`
+- PostgreSQL 18 مشترک: `dev create go my-go-pg --db postgres`
+- PostgreSQL 17 ایزوله (`local-db` روی مسیر `/var/lib/postgresql/data`): `dev create go my-go-pg17 --db postgres --db-version 17.12-alpine`
+- بدون دیتابیس یا خالی: `--db none` / `--mode empty`
 
-```bash
-dev create go my-go-api --db postgres
-```
+## هوک‌ها و کش مشترک
 
-## پروفایل اختیاری `worker`
+- هوک‌ها: `tidy`، `build`، `test` و `shell` (`dev run my-go-api <hook>`).
+- Volumeهای کش مشترک با مالکیت خودکار `1000:1000`:
+  - `dockerlab_go_mod_cache` → `/go-cache/pkg/mod`
+  - `dockerlab_go_build_cache` → `/go-cache/build`
 
-برای فعال‌کردن پردازشگر پس‌زمینه (`src/cmd/worker/main.go` یا `WORKER_CMD`):
+## Hot-reload و پروفایل `worker`
 
-```yaml
-profiles: [worker]
-```
+- برای Hot-reload مقدار `APP_CMD=go run github.com/air-verse/air@latest` را در `.env` ریشه تنظیم و `dev restart` بزنید.
+- برای پردازشگر پس‌زمینه، `profiles: [worker]` را در `dockerlab.yml` اضافه کنید و `dev sync && dev restart` اجرا نمایید.
+- هرگز `docker compose down -v` اجرا نکنید.
 
-سپس:
-
-```bash
-dev sync my-go-api && dev restart my-go-api
-```
+</div>

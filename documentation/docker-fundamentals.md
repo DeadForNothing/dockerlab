@@ -1,4 +1,55 @@
-# مبانی کاربردی Docker (با مثال‌های واقعی DockerLab)
+# Docker Fundamentals (with DockerLab Examples)
+
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
+## Core Concepts
+
+- **Image:** Read-only template containing the OS, PHP, extensions, and Composer. Example: `dockerlab/php:8.5-base` or `dockerlab/php:8.5-full`.
+- **Container:** A running (or stopped) instance of an image. Deleting a container leaves the image intact.
+- **Volume:** Persistent storage managed by Docker (for example `wp-lab_db_data`, which keeps database data even after container removal).
+- **Bind Mount:** Direct mount of a host (WSL) directory or file into a container. Example: mounting `config/development.ini` to `/usr/local/etc/php/conf.d/95-dockerlab-env.ini:ro`.
+- **Network:** Virtual network allowing containers to communicate by service name (for example `db:3306`).
+- **Dockerfile:** Build recipe for an image. DockerLab uses two: `Dockerfile` (for base images) and `Dockerfile.profile` (for profile images).
+- **Docker Compose:** Tool for defining and running multi-service stacks via `docker-compose.yml` (such as `templates/wordpress/docker-compose.yml`).
+- **Registry:** Repository for storing and pulling images (such as Docker Hub for `php:8.4-fpm-bookworm` and `composer:2.11`).
+- **Layer & Build Cache:** Each `RUN`/`COPY` instruction creates a layer. Docker caches unchanged layers to speed up subsequent builds.
+
+## Container Lifecycle Commands
+
+| Command | Action | Effect on Data / Volumes |
+| --- | --- | --- |
+| `docker stop` | Stops the container (does not remove it) | Everything preserved |
+| `docker start` | Starts a stopped container again | Everything preserved |
+| `docker restart` | Stops and immediately restarts the container | Everything preserved |
+| `docker rm` | Removes the container itself | Named volumes preserved (unless `-v` is passed!) |
+| `docker compose down` | Removes project containers and networks | **Named volumes preserved** |
+| `docker compose down -v` | Removes containers, networks, **and volumes** | **Dangerous: deletes all databases and data!** |
+
+## Image vs. Container
+
+In DockerLab, a single image such as `dockerlab/php:8.5-redis` can simultaneously back 10 containers (for 10 different projects). Removing one container has no effect on the image or the other 9 containers.
+
+## PHP-FPM & PHP-CLI in DockerLab
+
+No separate CLI image is needed:
+
+```bash
+# PHP-FPM (default image mode)
+docker run --rm dockerlab/php:8.5-redis
+
+# PHP-CLI (same image with overridden entrypoint)
+docker run --rm --entrypoint php dockerlab/php:8.5-redis -v
+```
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
 
 ## مفاهیم اصلی
 
@@ -38,3 +89,5 @@ docker run --rm dockerlab/php:8.5-redis
 # PHP-CLI (از همان Image با تغییر entrypoint)
 docker run --rm --entrypoint php dockerlab/php:8.5-redis -v
 ```
+
+</div>

@@ -1,69 +1,67 @@
-# قالب ماژولار Rust در DockerLab (`templates/rust/`)
+# DockerLab Rust Template
 
-> **وضعیت:** **تست‌شده زنده End-to-End** روی `rust:1.100.1-bookworm` (همراه `--db mariadb`، کش مشترک `cargo` با مالکیت `1000:1000`، `clean-target` و JSON فارسی).
+[English](#english) | [فارسی](#فارسی)
 
-این قالب از ایمیج رسمی و پین‌شده `rust:1.100.1-bookworm` استفاده می‌کند و برای جلوگیری از پرشدن SSD و دانلود تکراری crateها طراحی شده است.
+---
 
-## ساخت پروژه جدید
+# English
 
+Modular Rust template live-tested end-to-end on pinned **`rust:1.100.1-bookworm`** with shared Cargo cache (`1000:1000`), isolated per-project `src/target/`, and the `clean-target` hook to reclaim gigabytes before archiving.
+
+## Create a New Project (`v2.0.0`)
 ```bash
-dev create rust my-rust-api               # پیش‌فرض mariadb — اسکلت مینیمال بدون crate سنگین
-dev create rust my-rust-api --db postgres # ساخت خودکار DB/Role در PostgreSQL 18 + DATABASE_URL
-dev create rust my-rust-api --db none     # بدون دیتابیس
-dev create rust my-rust-api --mode empty  # خالی برای کلون کردن ریپوی GitHub در src/
+dev create rust my-rust-api                                  # default: shared mariadb
+dev create rust my-rust-pg --db postgres                     # shared PostgreSQL 18
+dev create rust my-rust-pg17 --db postgres --db-version 17.12-alpine  # isolated local-db
+dev create rust my-rust-none --db none
+dev create rust my-rust-existing --mode empty
 ```
 
-## Hookهای کاربردی
-
+## Hooks & SSD Space Savings
 ```bash
-dev run my-rust-api check         # cargo check
-dev run my-rust-api build         # cargo build
-dev run my-rust-api test          # cargo test
-dev run my-rust-api clean-target  # پاک‌سازی امن فقط src/target/ برای بایگانی سبک
-dev run my-rust-api shell         # ورود به شل کانتینر app
+dev run my-rust-api check
+dev run my-rust-api build
+dev run my-rust-api test
+dev run my-rust-api clean-target   # safely clears only ./src/target/
+dev run my-rust-api shell
 ```
+- **`CARGO_HOME=/cargo-cache`** uses the shared `dockerlab_cargo_cache` volume (`1000:1000`).
+- **`CARGO_TARGET_DIR=/app/target`** stays per-project inside `./src/target/` (gitignored).
+- Before archiving:
+  ```bash
+  dev run my-rust-api clean-target
+  dev archive my-rust-api --dump-db
+  ```
 
-## صرفه‌جویی چندگیگابایتی در SSD هنگام بایگانی
+## Native Dependencies, Hot-Reload & `worker` Profile
+- `rust:1.100.1-bookworm` includes `buildpack-deps` (`gcc`/`build-essential`). If crates need extra libs (e.g., `pkg-config`, `libssl-dev`), build one shared `dockerlab/rust:stable` image rather than per-project images.
+- Set `APP_CMD=cargo watch -x run` in root `.env` for hot-reload, or enable `profiles: [worker]` in `dockerlab.yml` (`WORKER_CMD` in `.env`).
+- **Safety:** NEVER run `docker compose down -v`.
 
-در این قالب عمداً:
-- **`CARGO_HOME=/cargo-cache`** روی Volume مشترک `dockerlab_cargo_cache` قرار می‌گیرد (مالکیت `1000:1000` توسط `adapter.sh` تنظیم می‌شود).
-- **`CARGO_TARGET_DIR=/app/target`** جدا برای هر پروژه داخل `./src/target/` می‌ماند و در `.gitignore` نادیده گرفته شده است.
+---
 
-پیش از بایگانی پروژه، حتماً دستور زیر را بزنید تا چند گیگابایت فضای دیسک آزاد شود:
+<div dir="rtl" align="right">
 
-```bash
-dev run my-rust-api clean-target
-dev archive my-rust-api --dump-db
-```
+# فارسی
 
-اگر Volume کش مشترک را دستی ساختید، یک‌بار مالکیت آن را اصلاح کنید:
+قالب ماژولار Rust تست‌شده زنده End-to-End روی **`rust:1.100.1-bookworm`** همراه کش مشترک `cargo` (`1000:1000`)، پوشه `src/target/` مجزا و هوک `clean-target` برای آزادسازی چند گیگابایت فضای SSD پیش از بایگانی.
 
-```bash
-docker run --rm --user 0:0 \
-  -v dockerlab_cargo_cache:/cargo-cache \
-  rust:1.100.1-bookworm chown -R 1000:1000 /cargo-cache
-```
+## ساخت پروژه جدید (`v2.0.0`)
 
-## وابستگی‌های C / SSL (`build-essential` و `pkg-config`)
+- پیش‌فرض (`mariadb` مشترک): `dev create rust my-rust-api`
+- PostgreSQL مشترک یا `local-db`: `--db postgres` یا `--db postgres --db-version 17.12-alpine`
+- بدون دیتابیس یا خالی: `--db none` / `--mode empty`
 
-ایمیج رسمی `rust:1.100.1-bookworm` بر پایه `buildpack-deps` ساخته می‌شود و معمولاً `build-essential` / `gcc` را در خود دارد. اگر در آینده یک crate نیاز به کتابخانه‌هایی مثل `pkg-config` یا `libssl-dev` داشت، به‌جای ساخت ایمیج به ازای هر پروژه، می‌توان فقط **یک ایمیج مشترک `dockerlab/rust:stable`** ساخت و همه پروژه‌های Rust را به آن متصل کرد.
+## هوک‌ها و صرفه‌جویی در SSD
 
-## Hot-reload با `cargo-watch` یا `bacon`
+- هوک‌ها: `check`، `build`، `test`، `clean-target` و `shell`.
+- `CARGO_HOME=/cargo-cache` روی Volume مشترک `dockerlab_cargo_cache` (`1000:1000`) و `CARGO_TARGET_DIR=/app/target` مجزا داخل `./src/target/` قرار دارد.
+- پیش از بایگانی حتماً `dev run my-rust-api clean-target` و سپس `dev archive my-rust-api --dump-db` بزنید.
 
-در صورت نیاز به reload خودکار هنگام توسعه، `cargo-watch` یا `bacon` را یک‌بار در Volume کش مشترک نصب کنید و در `.env` ریشه تنظیم نمایید:
+## وابستگی‌های بومی، Hot-reload و پروفایل `worker`
 
-```env
-APP_CMD=cargo watch -x run
-```
+- در صورت نیاز به کتابخانه‌های اضافه مثل `pkg-config` یا `libssl-dev`، فقط یک ایمیج مشترک `dockerlab/rust:stable` بسازید (نه ایمیج اختصاصی برای هر پروژه).
+- برای Hot-reload مقدار `APP_CMD=cargo watch -x run` را در `.env` ریشه تنظیم کنید.
+- هرگز `docker compose down -v` اجرا نکنید.
 
-## استفاده با PostgreSQL
-
-کافی است هنگام ساخت پروژه فلگ `--db postgres` را بدهید تا CLI به‌صورت خودکار سرویس `dockerlab-postgres` را (بدون دست‌زدن به سرویس‌های دیگر) بالا بیاورد، دیتابیس و Role مجزا بسازد، `DATABASE_URL=postgresql://...` را در `src/.env` بنویسد و در `dev archive --dump-db` / `dev restore --restore-db` از `pg_dump`/`psql` استفاده کند:
-
-```bash
-dev create rust my-rust-api --db postgres
-```
-
-## پروفایل اختیاری `worker`
-
-برای فعال‌سازی کانتینر `worker` با همان ایمیج `rust:1.100.1-bookworm`، `WORKER_CMD` را در `.env` مشخص و در `dockerlab.yml` مقدار `profiles: [worker]` را اضافه کنید، سپس `dev sync` و `dev restart` بزنید.
+</div>

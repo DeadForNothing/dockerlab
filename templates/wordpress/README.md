@@ -1,52 +1,70 @@
-# قالب ماژولار WordPress در DockerLab
+# DockerLab WordPress Template
 
-این قالب از معماری نهایی DockerLab استفاده می‌کند: **بدون ساخت Image جدید**، صرفاً با ویرایش `.env` می‌توانید نسخه PHP (`8.3` / `8.4` / `8.5`) و وب‌سرور (`nginx` یا `apache`) را انتخاب کنید.
+[English](#english) | [فارسی](#فارسی)
 
-## راه‌اندازی پروژه جدید
+---
 
-1. کپی قالب به مسیر پروژه و ایجاد `.env`:
-   ```bash
-   cp -a ~/DockerLab/templates/wordpress ~/Projects/mysite
-   cd ~/Projects/mysite
-   cp .env.example .env
-   ```
-2. مطمئن شوید سرویس‌های مشترک بالا هستند:
-   ```bash
-   docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/infrastructure/.env up -d
-   ```
-3. ساخت دیتابیس و کاربر مجزا (بدون نیاز به قرار دادن رمز `root` در پروژه):
-   ```bash
-   ~/DockerLab/infrastructure/database/scripts/create-project-db.sh mysite_db mysite_user
-   ```
-4. مقداردهی متغیرهای `.env` (`PROJECT_NAME`، `COMPOSE_PROJECT_NAME`، `APP_PORT`، `DB_*`، `REDIS_PASSWORD` و `REDIS_PREFIX`).
-5. قرار دادن سورس WordPress داخل `./src/`.
-6. بالاآوردن پروژه:
-   ```bash
-   # با وب‌سرور پیش‌فرض تعریف‌شده در COMPOSE_PROFILES (مثلاً nginx)
-   docker compose up -d
+# English
 
-   # یا سوییچ به Apache (بدون Rebuild)
-   docker compose --profile nginx down
-   COMPOSE_PROFILES=apache docker compose up -d
-   ```
+Modular WordPress stack template using shared `dockerlab/php:{8.3,8.4,8.5}` images and **official pinned `nginx:*-alpine` / `httpd:*-alpine` images with read-only config mounts** (no per-project image builds).
 
-## سوییچ نسخه PHP (بدون Rebuild)
-مقدار `PHP_VERSION` را در `.env` بین `8.3`، `8.4` و `8.5` تغییر دهید و اجرا کنید:
+## Create a New Project (`v2.0.0`)
 ```bash
-docker compose up -d php
+dev create wordpress my-site --web nginx --web-tag 1.30.9-alpine --runtime-version 8.4 --mode fresh
+# Install a specific WordPress version:
+dev create wordpress my-site --app-version 6.7.2 --mode fresh
+# Use an isolated per-project MariaDB version (local-db):
+dev create wordpress my-legacy --db mariadb --db-version 10.11.20 --mode fresh
 ```
 
-## نکات کلیدی
-- **`wp-config.php`:** فایل `config/wp-config.docker.php` روی `/var/www/wp-config.php` (خارج از Web Root) مانت می‌شود و WordPress آن را به‌صورت بومی می‌خواند.
-- **ایزولاسیون شبکه:** فقط کانتینر `php` به شبکه مشترک `dockerlab-services` متصل است؛ وب‌سرور (`nginx`/`apache`) صرفاً روی شبکه اختصاصی `dl-edge-<project>` قرار دارد.
-- **دسترسی فایل‌ها:** کانتینر `php` با `HOST_UID:HOST_GID` اجرا می‌شود و `FS_METHOD='direct'` فعال است تا آپلودها و پلاگین‌ها با مالکیت کاربر شما نوشته شوند.
-- **توقف امن:** **هرگز از `docker compose down -v` استفاده نکنید.** برای توقف پروژه فقط از:
-  ```bash
-  docker compose down
-  ```
+## Day-to-Day Operations
+```bash
+dev web switch my-site apache
+dev upgrade my-site web --tag 1.31.11-alpine
+dev upgrade my-site php --version 8.5
+dev service add redis my-site
+dev snapshot create my-site --label before-plugin-update
+dev run my-site cron
+```
 
-## نکات تست‌شده با WooCommerce، Redis و Imagick
-- **Imagick و WebP:** در هر دو `dockerlab/php:8.5` و `8.4`، ویرایشگر `WP_Image_Editor_Imagick` برای **JPEG، PNG و WebP** فعال است و تمام Thumbnailها با مالکیت `1000:1000` ساخته می‌شوند.
-- **Redis Object Cache:** افزونه `redis-cache` همراه Drop-in (`wp-content/object-cache.php`) بدون نیاز به FTP و با ایزولاسیون کامل از طریق `WP_REDIS_PREFIX` کار می‌کند.
-- **Loopback / WP-Cron:** روی آدرس `http://127.0.0.1:<port>`، درخواست Loopback از داخل کانتینر `php` به دلیل جداسازی شبکه کانتینری خطای `cURL error 7` می‌دهد. برای اجرای Cron در توسعه محلی می‌توانید از `docker compose exec php php /var/www/html/wp-cron.php` استفاده کنید (یا در آینده از نام دامنه محلی روی پورت `80` به‌عنوان `network alias` وب‌سرور بهره ببرید).
-- **مستندسازی نکته `rewrite_rules`:** پس از فعال‌سازی WooCommerce یا تغییر نامک‌های فارسی، یک بار صفحه **Settings → Permalinks → Save Changes** را در پیشخوان ذخیره کنید تا مسیرهای `/product/...` و `/product-category/...` ثبت شوند.
+## Key Architecture Notes
+- **`wp-config.php` outside web root:** `config/wp-config.docker.php` mounts to `/var/www/wp-config.php:ro`.
+- **Network isolation:** Only `php` joins `dockerlab-services`. `nginx`/`apache` (and optional `local-db`) attach only to `dl-edge-<project>`.
+- **Host permissions:** `php` runs as `HOST_UID:HOST_GID` (`1000:1000`) with `FS_METHOD='direct'`.
+- **Tested with WooCommerce, Redis & Imagick:** Imagick supports JPEG/PNG/WebP; `redis-cache` isolates keys via `WP_REDIS_PREFIX`. Save **Settings -> Permalinks -> Save Changes** once after activating WooCommerce.
+- **OPcache:** Template sets `opcache.revalidate_freq = 0` in `config/php-override.ini` for instant dev reloads.
+- **Safety:** NEVER run `docker compose down -v`.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+قالب ماژولار WordPress در DockerLab که از ایمیج‌های مشترک `dockerlab/php:{8.3,8.4,8.5}` و **ایمیج‌های رسمی پین‌شده `nginx:*-alpine` و `httpd:*-alpine` با mount فقط-خواندنی کانفیگ** استفاده می‌کند (بدون ساخت Image به‌ازای هر پروژه).
+
+## ساخت پروژه جدید (`v2.0.0`)
+
+- ساخت عادی: `dev create wordpress my-site --web nginx --web-tag 1.30.9-alpine --runtime-version 8.4 --mode fresh`
+- نسخه مشخص WordPress: `dev create wordpress my-site --app-version 6.7.2 --mode fresh`
+- دیتابیس ایزوله `local-db` (مثلاً MariaDB 10.11): `dev create wordpress my-legacy --db mariadb --db-version 10.11.20 --mode fresh`
+
+## عملیات رایج
+
+- سوییچ وب‌سرور بدون ری‌استارت PHP: `dev web switch my-site apache`
+- ارتقای امن وب‌سرور: `dev upgrade my-site web --tag 1.31.11-alpine`
+- ارتقای کنترل‌شده PHP (با گارد `composer.json` و Rollback): `dev upgrade my-site php --version 8.5`
+- فعال‌سازی Redis وسط پروژه: `dev service add redis my-site`
+- Snapshot آنلاین دیتابیس: `dev snapshot create my-site --label before-plugin-update`
+- اجرای WP-Cron محلی: `dev run my-site cron`
+
+## نکات کلیدی
+
+- **`wp-config.php` خارج از Web Root:** فایل `config/wp-config.docker.php` روی `/var/www/wp-config.php:ro` مانت می‌شود.
+- **ایزولاسیون شبکه:** فقط `php` به `dockerlab-services` متصل است؛ وب‌سرور و `local-db` فقط روی `dl-edge-<project>` قرار می‌گیرند.
+- **مالکیت فایل‌ها:** `php` با `HOST_UID:HOST_GID` (`1000:1000`) و `FS_METHOD='direct'` اجرا می‌شود.
+- **WooCommerce، Redis و Imagick:** پشتیبانی JPEG/PNG/WebP فعال است؛ پس از فعال‌سازی WooCommerce یک‌بار **Settings → Permalinks → Save Changes** را ذخیره کنید.
+- **OPcache توسعه:** `opcache.revalidate_freq = 0` در `config/php-override.ini` فعال است.
+- **ایمنی:** هرگز `docker compose down -v` اجرا نکنید.
+
+</div>

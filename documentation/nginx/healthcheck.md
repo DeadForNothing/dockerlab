@@ -1,4 +1,43 @@
-# Healthcheck و Monitoring در Nginx
+# Nginx Healthcheck & Monitoring
+
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
+## Lightweight Built-in Healthcheck
+
+`conf.d/00-default-health.conf` serves `/healthz` on `127.0.0.1` returning `200 ok` (excluded from access logs). The Dockerfile and Compose healthchecks probe it using Alpine's built-in `wget`.
+
+## Daily Inspection Commands
+
+```bash
+# Container health and published ports
+docker ps --filter label=com.dockerlab.component=nginx
+docker inspect dockerlab-nginx --format '{{.State.Health.Status}}'
+
+# Config checks
+docker exec dockerlab-nginx nginx -t
+docker exec dockerlab-nginx nginx -T
+docker exec dockerlab-nginx nginx -v
+
+# Access and error logs
+docker logs --tail 100 dockerlab-nginx
+docker exec dockerlab-nginx tail -n 50 /var/log/nginx/<site>.error.log
+
+# RAM and CPU usage
+docker stats --no-stream dockerlab-nginx
+
+# Direct FastCGI check against PHP-FPM inside the network
+docker exec dockerlab-nginx curl -sI -H "Host: site-a.local" http://127.0.0.1/
+```
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
 
 ## Healthcheck سبک داخلی
 
@@ -26,3 +65,5 @@ docker stats --no-stream dockerlab-nginx
 # تست مستقیم اتصال FastCGI به PHP-FPM از داخل شبکه
 docker exec dockerlab-nginx curl -sI -H "Host: site-a.local" http://127.0.0.1/
 ```
+
+</div>

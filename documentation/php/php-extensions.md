@@ -1,4 +1,44 @@
-# مدیریت Extensionها و Registry
+# PHP Extensions & Registry Management
+
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
+## Extension Categories
+
+### Core (installed in all base images — `manifests/core.json`)
+`pdo_mysql`, `mysqli`, `mbstring`, `exif`, `pcntl`, `bcmath`, `gd` (with FreeType + JPEG + WebP), `zip`, `intl`, `opcache`.
+
+### Optional (`manifests/extensions.json`)
+- **`redis` (`6.4.0`)**: PhpRedis client extension (independent from the Redis server service).
+- **`imagick` (`3.8.1`)**: Image processing with 247 supported formats (including PNG, JPEG, WebP, AVIF, HEIC, PDF, SVG). Runtime libraries are preserved while `libmagickwand-dev` is purged after installation.
+- **`soap` (`bundled`)**: Compiled from PHP's bundled source; `libxml2` is retained and `libxml2-dev` is purged if newly installed.
+
+### Development (`manifests/extensions.json`)
+- **`xdebug` (`3.5.3`)**: Installed as a `zend_extension`. The default configuration in `/usr/local/etc/php/conf.d/98-dockerlab-xdebug.ini` sets `xdebug.mode = off` and `xdebug.start_with_request = trigger` to avoid runtime overhead; enable it with `XDEBUG_MODE=debug,develop`.
+
+## Inspecting the Live List from CLI
+
+```bash
+cd ~/DockerLab/infrastructure/php
+./scripts/list-extensions.sh
+```
+
+## Adding a New Extension (Without Editing Dockerfiles)
+
+1. Write a standalone installer script in `extensions/<name>.sh` using helpers from `_helpers.sh`, and run `chmod +x`.
+2. Install runtime dependencies via `apt_install_runtime` and track/remove build headers via `apt_install_build_track` + `trap`.
+3. Register the complete entry in `manifests/extensions.json` (`type`, `installer`, `version`, `system_dependencies`, `verification`, `supported_php_versions`, `status`, `depends_on`).
+4. Verify with `./scripts/build-profile.sh 8.4 <name>` and `./scripts/inspect-image.sh 8.4 <name>`.
+5. Because `profiles/full.json` sets `"include_all_supported": true`, the `full` profile automatically includes the new extension.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
 
 ## دسته‌بندی Extensionها
 
@@ -27,3 +67,5 @@ cd ~/DockerLab/infrastructure/php
 3. ورودی کامل آن را در `manifests/extensions.json` ثبت کنید (`type`, `installer`, `version`, `system_dependencies`, `verification`, `supported_php_versions`, `status`, `depends_on`).
 4. تست کنید: `./scripts/build-profile.sh 8.4 <name>` و `./scripts/inspect-image.sh 8.4 <name>`.
 5. به‌دلیل `"include_all_supported": true` در `profiles/full.json`، Profile `full` به‌طور خودکار Extension جدید را دریافت می‌کند!
+
+</div>

@@ -1,4 +1,110 @@
-# شروع کار با DockerLab
+# Getting Started with DockerLab
+
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
+## What is DockerLab?
+
+DockerLab is a modular local Docker infrastructure for developing PHP projects (WordPress, Laravel, and custom applications). In the current phase, the **PHP Feature Profile System**, **safety and safe-cleanup tooling**, and **read-only MCP integration** are implemented.
+
+## Directory Layout
+
+```text
+~/DockerLab/
+├── AGENTS.md                        # Antigravity collaboration rules
+├── DOCKER_SAFETY.md                 # Mandatory Docker safety reference
+├── documentation/                   # This documentation suite
+├── infrastructure/
+│   ├── mcp/
+│   │   └── dockerlab_readonly_mcp.py # Read-only MCP server
+│   ├── php/                         # PHP image build & management system
+│   ├── nginx/                       # (Reserved for future phase)
+│   ├── apache/                      # (Reserved for future phase)
+│   ├── redis/                       # (Reserved for future phase)
+│   └── database/                    # (Reserved for future phase)
+├── scripts/                         # (Reserved for future CLI)
+└── templates/                       # Existing project templates
+```
+
+## Prerequisites
+
+Verified versions in the current environment:
+- Docker Desktop / Docker Engine: `29.10.2`
+- Docker Compose: `v5.8.1`
+- Docker MCP Toolkit: `v0.44.3`
+- WSL2 with `Ubuntu-24.04`
+- Tools inside WSL: `bash`, `docker`, `python3` (no `jq` required)
+- On Windows (for the MCP server): `python` (`3.14.10`)
+
+## Setup & Daily Commands
+
+Run all PHP commands from inside WSL:
+
+```bash
+cd ~/DockerLab/infrastructure/php
+```
+
+```bash
+# List extensions, profiles, and their local cache status
+./scripts/list-extensions.sh
+./scripts/list-profiles.sh
+
+# Build or reuse all three base images (8.3, 8.4, 8.5)
+./scripts/build-all.sh
+
+# Build a custom extension combination (order-independent)
+./scripts/build-profile.sh 8.5 redis imagick
+
+# Build the Full image (full development)
+./scripts/build-profile.sh 8.5 full
+
+# Inspect an image in detail
+./scripts/inspect-image.sh 8.5 full
+
+# Safe cleanup report (dry run by default; deletes nothing)
+./scripts/clean.sh
+```
+
+## Running Your First Container & Testing CLI/FPM
+
+```bash
+# Run PHP CLI
+docker run --rm --entrypoint php dockerlab/php:8.5-base -v
+
+# Run Composer
+docker run --rm --entrypoint composer dockerlab/php:8.5-base --version
+
+# Validate PHP-FPM configuration
+docker run --rm --entrypoint php-fpm dockerlab/php:8.5-base -tt
+
+# Start PHP-FPM (default CMD)
+docker run -d --name php-demo dockerlab/php:8.5-base
+
+# Inspect logs and stop/start
+docker logs php-demo
+docker stop php-demo
+docker start php-demo
+docker restart php-demo
+
+# Remove the test container (without -v so no volume is deleted)
+docker rm -f php-demo
+```
+
+## Working with WSL2 & Docker Desktop
+
+- All project files reside inside the WSL Linux filesystem (`~/DockerLab`) to preserve I/O performance and executable permissions.
+- From Windows, files can also be edited via `\\wsl.localhost\Ubuntu-24.04\home\<user>\DockerLab`.
+- **Critical note:** When editing `.sh` scripts and `Dockerfile` files from Windows, keep `LF` line endings (never `CRLF`).
+- If `wsl` prints a `localhost proxy configuration` warning, it typically relates to WSL NAT settings; Docker builds route through Docker Desktop's internal network.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
 
 ## DockerLab چیست؟
 
@@ -90,6 +196,8 @@ docker rm -f php-demo
 ## کار با WSL2 و Docker Desktop
 
 - تمام فایل‌های پروژه داخل فایل‌سیستم لینوکسی WSL (`~/DockerLab`) قرار دارند تا سرعت I/O و مجوزهای اجرایی حفظ شوند.
-- از ویندوز هم از طریق مسیر `\\wsl.localhost\Ubuntu-24.04\home\alireza\DockerLab` قابل ویرایش است.
+- از ویندوز هم از طریق مسیر `\\wsl.localhost\Ubuntu-24.04\home\<user>\DockerLab` قابل ویرایش است.
 - **نکته حیاتی:** هنگام ویرایش فایل‌های `.sh` و `Dockerfile` از ویندوز، خط‌پایان باید `LF` باقی بماند (نه `CRLF`).
 - اگر هنگام اجرای `wsl` هشدار `localhost proxy configuration` نمایش داده شد، معمولاً مربوط به تنظیمات NAT در WSL است و Docker Build از شبکه داخلی Docker Desktop عبور می‌کند.
+
+</div>

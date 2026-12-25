@@ -1,5 +1,11 @@
 # Shared Database Upgrade & Rollback Guide (MariaDB & PostgreSQL)
 
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
 This guide covers safe, in-family upgrades for DockerLab's shared database containers (`dockerlab-mariadb` and `dockerlab-postgres`) defined in `infrastructure/compose.yml`.
 
 > **Safety rules:** NEVER run `docker compose down -v`, `docker volume prune`, `docker system prune -a`, `docker system prune --volumes`, or `docker builder prune`. Always keep the previous persistent volume intact until every active project is verified.
@@ -138,3 +144,35 @@ If any issue appears after a **minor/patch** upgrade or **major** migration:
 3. Re-run `dev infra status`, `dev list`, and project HTTP probes to verify recovery.
 
 Only remove a superseded backup or legacy volume after confirming production/local stability, using an explicit single-volume command (`docker volume rm <old_name>`) — never `docker volume prune`.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+این راهنما روند امن آپگرید سرویس‌های دیتابیس مشترک DockerLab (`dockerlab-mariadb` و `dockerlab-postgres`) در `infrastructure/compose.yml` را پوشش می‌دهد.
+
+> **قوانین ایمنی:** هرگز از `docker compose down -v`، `docker volume prune`، `docker system prune -a`، `docker system prune --volumes` یا `docker builder prune` استفاده نکنید. همیشه Volume قبلی را تا تأیید کامل سلامت تمام پروژه‌ها حفظ کنید.
+
+## ۱. تفاوت آپگرید Minor/Patch و Major
+
+- **MariaDB Patch/Minor (هم‌خانواده، مثلاً `11.8.10` → `11.8.x`):** بکاپ کامل، به‌روزرسانی تگ پین‌شده در `infrastructure/compose.yml` / `.env` / `services.json`، recreate فقط سرویس `mariadb` (`--no-deps`) و اجرای `mariadb-upgrade -u root`.
+- **MariaDB Major (مثلاً `10.11.x` → `11.8.x`):** بکاپ کامل (`mariadb-dump --all-databases`)، تست قبلی با `local-db` (`--db-version`) یا مهاجرت روی یک **Volume جدید** با نگه‌داشتن Volume قبلی.
+- **PostgreSQL Minor (هم‌خانواده، مثلاً `18.7-alpine` → `18.x-alpine`):** بکاپ کامل با `pg_dumpall`، به‌روزرسانی تگ پین‌شده و recreate فقط سرویس `postgres` (`--no-deps`).
+- **PostgreSQL Major (مثلاً `17.x-alpine` → `18.7-alpine`):** نیازمند Dump/Restore منطقی (یا `pg_upgrade`) روی **Volume جدید**. **نکته مهم مسیر مانت:** در PostgreSQL `<= 17` مسیر مانت `/var/lib/postgresql/data` است و در PostgreSQL `>= 18` مسیر `/var/lib/postgresql` (داده در `/var/lib/postgresql/18/docker`).
+
+## ۲. چک‌لیست بکاپ پیش از ارتقا (`0600`)
+
+1. ساخت پوشه بکاپ با مجوز `700` بیرون از Git (مثلاً `~/.dockerlab/backups/shared-<timestamp>`).
+2. گرفتن بکاپ فشرده MariaDB با `mariadb-dump -u root --all-databases --single-transaction --routines --triggers --events` (عبور رمز فقط از `MYSQL_PWD`).
+3. در صورت فعال‌بودن `dockerlab-postgres`، گرفتن بکاپ کامل با `pg_dumpall --clean --if-exists` (عبور رمز فقط از `PGPASSWORD`).
+4. تنظیم مجوز `chmod 600` روی فایل‌های `.sql.gz`، بررسی `gzip -t` و تولید `sha256sum`.
+
+## ۳. بررسی‌های پس از ارتقا و Rollback امن
+
+- اجرای `dev infra status`، `dev list` و تست یک `dev snapshot create` روی یک پروژه فعال از هر موتور دیتابیس.
+- تست HTTP با `curl --noproxy '*'` روی `127.0.0.1:<APP_PORT>`.
+- **Rollback:** بدون `-v` سرویس را متوقف کنید، تگ قبلی (و در ارتقای Major، مسیر مانت و Volume قبلی دست‌نخورده) را در `infrastructure/compose.yml` و `infrastructure/.env` برگردانید و `up -d --no-deps <service>` بزنید.
+
+</div>

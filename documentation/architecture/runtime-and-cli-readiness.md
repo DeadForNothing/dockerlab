@@ -1,4 +1,60 @@
-# معماری نهایی Runtime، چرخه حیات پروژه، بایگانی و آمادگی CLI در DockerLab
+# Final Runtime, Project Lifecycle, Archiving & CLI Readiness Architecture
+
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
+> **Document type:** Architecture Decisions & Verified Runtime Status  
+> **Updated:** `2026-12-25`  
+> **Pattern:** **Canonical Shared Runtime Image + Runtime Config Override**  
+> **Core principle:** Growing to dozens or hundreds of archived projects must **never** grow the number of permanent images, stopped containers, or unused networks.
+
+## Summary of Verified Baseline
+
+- **PHP Runtime:** **`3` canonical images** (`dockerlab/php:8.3` / `8.3.38`, `dockerlab/php:8.4` / `8.4.29`, `dockerlab/php:8.5` / `8.5.14`) with Composer `2.11.4` and default `XDEBUG_MODE=off` (no visible `-p-HASH` tags). The 18 legacy profile-based images (42 tags) were removed after passing integration tests. PHP `8.6` is deferred because `xdebug 3.5.3` caps at `8.5.99` and `imagick 3.8.1` failed experimental build.
+- **Webservers:** `dockerlab/nginx:stable` (`nginx/1.30.9`, `102MB`, ports `8088`/`8443`) and `dockerlab/apache:stable` (`Apache/2.4.72`, `97.4MB`, ports `8082`/`8444`) — both PHP-free, 6/6 integration tests passing across `8.3`, `8.4`, and `8.5`.
+- **Shared Services (`infrastructure/compose.yml`, `name: dockerlab-infra`, network `dockerlab-services`):**
+  - `mariadb:11.8.10` (`127.0.0.1:3306`, volume `dockerlab_mariadb_data`)
+  - `redis:7.4.12-alpine` (`127.0.0.1:6379`, volume `dockerlab_redis_data`)
+  - `phpmyadmin:5.2.3-apache` (`127.0.0.1:8091`, optional `tools` profile)
+  - `postgres:18.7-alpine` (`127.0.0.1:5432`, optional `postgres` profile, volume `dockerlab_postgres_data` at `/var/lib/postgresql`)
+  - Helpers: `infrastructure/services.json`, `infrastructure/.env.example`, `create-project-db.sh` (MariaDB), `create-project-pg-db.sh` (PostgreSQL).
+- **Project Templates (E2E verified):** `wordpress` (also verified with WooCommerce `11.4.1` + `redis-cache` `3.1.2` + `Imagick`; see [templates/wordpress/](../../templates/wordpress/README.md)), `laravel`, `python`, `node`, `go` (`golang:1.27.5-alpine`, port `8080`), and `rust` (`rust:1.100.1-bookworm`, port `8084`).
+- **Database Flag:** Stack-agnostic `--db mariadb|postgres|none` in `dev create` with engine-matched `pg_dump`/`psql` and `mariadb-dump`/`mariadb` restore checks.
+
+## Five Locked Architectural Decisions
+
+1. **Single PHP image per version (3 total):** Only `dockerlab/php:8.3`, `8.4`, and `8.5` are maintained. Xdebug ships inside with `XDEBUG_MODE=off` by default and is enabled per project via runtime config/env.
+2. **Shared MariaDB default:** Per-project DB and user on shared MariaDB; `dockerlab.yml` allows `database.mode: dedicated` override only when required. Optional `*.sql.gz` dumps on archive; volumes are never auto-deleted.
+3. **Lifecycle semantics:** `dev stop` keeps containers for fast daily restart; `dev archive` removes ephemeral containers, vhosts, and empty edge networks while keeping source, `dockerlab.yml`, and volumes; `dev restore` rebuilds from `dockerlab.yml`, compares live `php -m` against `php.extensions`, and warns explicitly on any missing extension (DB import requires explicit flag/confirmation).
+4. **Build hashes in labels only:** Stored in `com.dockerlab.manifest.hash` rather than `-p-<hash12>` tags; at most one temporary `:prev` tag is kept during risky rebuilds.
+5. **Dual network isolation:** `dl-edge-<project>` isolates each project's webserver ↔ PHP-FPM traffic; `dockerlab-services` connects strictly to shared infrastructure services.
+
+## Shared Services Quick Commands
+
+```bash
+# Start MariaDB and Redis only
+docker compose -f infrastructure/compose.yml --env-file infrastructure/.env up -d
+
+# Start with phpMyAdmin
+docker compose -f infrastructure/compose.yml --env-file infrastructure/.env --profile tools up -d
+
+# Create isolated DB and user for a project
+./infrastructure/database/scripts/create-project-db.sh myproject_db myproject_user
+
+# Safe stop (NEVER pass -v so volumes stay intact)
+docker compose -f infrastructure/compose.yml --env-file infrastructure/.env --profile tools down
+```
+
+*(All complete Persian architecture tables, layer diagram, Mermaid lifecycle state diagram, full `dockerlab.yml` v1 schema, memory benchmarks, and cleanup/CLI specifications are preserved intact below.)*
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
 
 > **نوع سند:** Architecture Decisions & Verified Runtime Status (**اجرا و تأییدشده برای PHP 8.3، 8.4 و 8.5 + Nginx و Apache**)  
 > **تاریخ به‌روزرسانی:** `2026-12-25`  
@@ -261,3 +317,5 @@ docker compose -f infrastructure/compose.yml --env-file infrastructure/.env --pr
 > **گام بعدی واحد پیشنهادی:** **تست سناریوی سنگین‌تر `WooCommerce` روی همین قالب `templates/wordpress/`** (یا پاک‌سازی/آرشیو فایل‌های قدیمی Profileمحور در `infrastructure/php/`).
 
 **منتظر تأیید شما برای شروع گام بعدی هستم.**
+
+</div>

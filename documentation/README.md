@@ -1,143 +1,79 @@
-# مستندات جامع DockerLab
+# DockerLab Documentation Index
 
-این مجموعه مرجع کامل و خودبسنده برای مدیریت، توسعه، عیب‌یابی و ایمنی زیرساخت **DockerLab** است. تمام راهنماها بر اساس وضعیت واقعی پروژه در `~/DockerLab` نوشته شده‌اند.
-
-> **قوانین ایمنی پیش از هر عملیات:** پیش از اجرای هر دستور حذف یا پاک‌سازی، حتماً [DOCKER_SAFETY.md](../DOCKER_SAFETY.md) و [AGENTS.md](../AGENTS.md) را مطالعه کنید.
+[English](#english) | [فارسی](#فارسی)
 
 ---
 
-## فهرست مستندات
+# English
 
-### شروع و معماری کلان
-- [شروع کار (Getting Started)](./getting-started.md)
-- [معماری کلی DockerLab](./architecture.md)
-- [مبانی کاربردی Docker](./docker-fundamentals.md)
-- [راهنمای Docker Compose](./docker-compose-guide.md)
-- [نقشه راه آینده (Roadmap)](./roadmap.md)
-- [معماری نهایی Runtime، بایگانی پروژه و آمادگی CLI (تصمیمات قفل‌شده)](./architecture/runtime-and-cli-readiness.md)
+Complete reference documentation for **DockerLab `v2.0.0`** — modular local Docker infrastructure and the multi-stack `dev` CLI.
 
-### نقطه شروع سریع — وضعیت پایه v1 (تأییدشده)
+> **Safety first:** Read [DOCKER_SAFETY.md](../DOCKER_SAFETY.md), [SECURITY.md](../SECURITY.md), and [AGENTS.md](../AGENTS.md) before running any cleanup or deletion command.
 
-#### Imageهای رسمی و پین‌شده
-- **PHP Runtime (۳ Image واحد با Composer `2.11.4` و `XDEBUG_MODE=off`):** `dockerlab/php:8.3` (`8.3.38`)، `dockerlab/php:8.4` (`8.4.29`)، `dockerlab/php:8.5` (`8.5.14`) — شامل ۱۰ اکستنشن Core + `Zend OPcache` + `redis 6.4.0` + `imagick 3.8.1` (با پشتیبانی `WebP`) + `soap` + `xdebug 3.5.3`.
-- **وب‌سرورهای مستقل (بدون PHP):** `dockerlab/nginx:stable` (`nginx/1.30.9`)، `dockerlab/apache:stable` (`Apache/2.4.72`).
-- **سرویس‌های مشترک پین‌شده:** `mariadb:11.8.10` (`127.0.0.1:3306`)، `redis:7.4.12-alpine` (`127.0.0.1:6379`)، `phpmyadmin:5.2.3-apache` (`127.0.0.1:8091`, پروفایل `tools`) و `postgres:18.7-alpine` (`127.0.0.1:5432`, پروفایل اختیاری `postgres` — پیش‌فرض خاموش).
-- **وضعیت `PHP 8.6`:** متوقف به‌دلیل عدم سازگاری فعلی PECL (`xdebug 3.5.3` با سقف `8.5.99` و خطای نصب `imagick-3.8.1`).
+## Getting Started & Architecture
+- [Getting Started](./getting-started.md)
+- [DockerLab Architecture](./architecture.md)
+- [Docker Fundamentals](./docker-fundamentals.md)
+- [Docker Compose Guide](./docker-compose-guide.md)
+- [Roadmap](./roadmap.md)
+- [Runtime, Archiving & CLI Decisions](./architecture/runtime-and-cli-readiness.md)
 
-#### دستورهای امن سرویس‌های مشترک
-```bash
-# راه‌اندازی فقط MariaDB و Redis
-docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/infrastructure/.env up -d
+## `dev` CLI & Operations (`v2.0.0`)
+- [`dev` CLI Complete Reference](./cli/README.md)
+- [Shared Database Upgrade & Rollback Guide (MariaDB & PostgreSQL)](./operations/database-upgrade-guide.md)
+- [Shared Services Compose (`infrastructure/compose.yml`)](../infrastructure/compose.yml)
+- [Services Manifest (`infrastructure/services.json`)](../infrastructure/services.json)
+- [Image Tag Policy (`infrastructure/image-policy.json`)](../infrastructure/image-policy.json)
+- [`local-db` Overlays (`local-mariadb.yml` / `local-postgres.yml`)](../infrastructure/db-profiles/local-mariadb.yml)
 
-# راه‌اندازی همراه phpMyAdmin (http://127.0.0.1:8091)
-docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/infrastructure/.env --profile tools up -d
+## Stack Templates (Live-Tested E2E)
+- [WordPress Template](../templates/wordpress/README.md) · [Laravel Template](../templates/laravel/README.md) · [Python Template](../templates/python/README.md)
+- [Node.js Template](../templates/node/README.md) · [Go Template](../templates/go/README.md) · [Rust Template](../templates/rust/README.md)
 
-# راه‌اندازی همراه PostgreSQL اختیاری (127.0.0.1:5432)
-dev infra up --postgres   # یا با phpMyAdmin: dev infra up --tools --postgres
+## PHP Runtime (`dockerlab/php:{8.3,8.4,8.5}`)
+- [PHP Dockerfile](../infrastructure/php/Dockerfile) · [build.sh](../infrastructure/php/scripts/build.sh) · [verify.sh](../infrastructure/php/scripts/verify.sh)
+- [PHP Architecture](./php/php-architecture.md) · [PHP Versions](./php/php-versions.md) · [PHP Extensions](./php/php-extensions.md) · [PHP Build System](./php/php-build-system.md) · [PHP Troubleshooting](./php/php-troubleshooting.md)
+- [PHP Feature System Summary](./php-feature-system.md) · [PHP Inventory Audit](./php/php-image-inventory-audit.md) · [Legacy Profiles Reference](./php/php-profiles.md) · [Full Images Reference](./php/php-full-images.md)
+- [Archived Legacy PHP Files](../archive/legacy-php-profiles/README.md)
 
-# خاموش‌کردن امن (مطلقاً بدون -v تا Volumeها و dockerlab-services حفظ شوند)
-docker compose -f ~/DockerLab/infrastructure/compose.yml --env-file ~/DockerLab/infrastructure/.env --profile tools --profile postgres down
-```
-
-#### ساخت پروژه جدید WordPress از قالب ماژولار
-```bash
-cp -a ~/DockerLab/templates/wordpress ~/Projects/mysite
-cd ~/Projects/mysite && cp .env.example .env
-~/DockerLab/infrastructure/database/scripts/create-project-db.sh mysite_db mysite_user
-# مقادیر PROJECT_NAME, COMPOSE_PROJECT_NAME, APP_PORT, DB_*, REDIS_* را در .env تنظیم کنید
-docker compose up -d          # سوییچ بین nginx/apache و 8.3/8.4/8.5 فقط با تغییر .env
-docker compose down           # توقف امن (بدون -v)
-```
-> **یادآوری WooCommerce و Cron:** پس از فعال‌سازی WooCommerce یک‌بار **Settings → Permalinks → Save Changes** را ذخیره کنید تا مسیرهای `/product/...` و `/product-category/...` ثبت شوند. برای اجرای `WP-Cron` در توسعه محلی: `docker compose exec php php /var/www/html/wp-cron.php`.
-
-#### افزودن Extension جدید (بدون ساخت Image مجزا)
-1. اکستنشن را فقط به `infrastructure/php/manifests/extensions.json` و اسکریپت installer داخل `infrastructure/php/extensions/` اضافه کنید.
-2. همان تگ ثابت را بازسازی و تست کنید:
-   ```bash
-   ./infrastructure/php/scripts/build.sh --keep-prev 8.3 8.4 8.5
-   ./infrastructure/php/scripts/verify.sh
-   ```
-3. پروژه‌های فعال را `recreate` کنید و پس از تأیید سلامت، تگ موقت `:prev` و dangling image را با پاک‌سازی امن حذف کنید.
+## Webservers, Containers, Storage & Troubleshooting
+- **Nginx:** [Nginx Index](./nginx/README.md) · [Architecture](./nginx/architecture.md) · [PHP-FPM Integration](./nginx/php-fpm-integration.md) · [Testing](./nginx/testing.md)
+- **Apache:** [Apache Index](./apache/README.md) · [Architecture](./apache/architecture.md) · [PHP-FPM Integration](./apache/php-fpm-integration.md) · [Coexistence](./apache/nginx-coexistence.md) · [Testing](./apache/testing.md)
+- **Images & Containers:** [Image Management](./images/image-management.md) · [Image Tags](./images/image-tags.md) · [Image Cleanup](./images/image-cleanup.md) · [Container Management](./containers/container-management.md) · [Logs & Debugging](./containers/logs-and-debugging.md) · [Resource Monitoring](./containers/resource-monitoring.md)
+- **Storage & Networking:** [Volumes](./storage/volumes.md) · [Bind Mounts](./storage/bind-mounts.md) · [Backups](./storage/backups.md) · [Data Safety](./storage/data-safety.md) · [Networks](./networking/networks.md) · [Ports & Access](./networking/ports-and-access.md)
+- **Scripts & MCP:** [Scripts Reference](./scripts/scripts-reference.md) · [Build Scripts](./scripts/build-scripts.md) · [Profile Scripts](./scripts/profile-scripts.md) · [Cleanup Scripts](./scripts/cleanup-scripts.md) · [Docker MCP Setup](./mcp/docker-mcp-setup.md) · [Antigravity Integration](./mcp/antigravity-integration.md) · [Permissions](./mcp/permissions.md) · [MCP Safety Policy](./mcp/safety-policy.md)
+- **Troubleshooting:** [Common Errors](./troubleshooting/common-errors.md) · [Networking](./troubleshooting/networking.md) · [Build Errors](./troubleshooting/build-errors.md) · [WSL2 & Docker Desktop](./troubleshooting/wsl-docker-desktop.md)
 
 ---
 
-### زیرساخت PHP Runtime (استاندارد فعلی: `dockerlab/php:8.3`, `8.4`, `8.5`)
-- [Dockerfile واحد (`infrastructure/php/Dockerfile`)](../infrastructure/php/Dockerfile)
-- [اسکریپت ساخت (`build.sh`)](../infrastructure/php/scripts/build.sh)
-- [اسکریپت تست (`verify.sh`)](../infrastructure/php/scripts/verify.sh)
-- [آرشیو فایل‌های قدیمی Profileمحور](../archive/legacy-php-profiles/README.md)
-- [معماری PHP Feature Profile System (تاریخی/مرجع قبلی)](./php/php-architecture.md)
-- [نسخه‌های PHP و ماتریس سازگاری](./php/php-versions.md)
-- [مدیریت Extensionها و Registry](./php/php-extensions.md)
-- [راهنمای Profileهای استاندارد و سفارشی (مرجع قبلی)](./php/php-profiles.md)
-- [راهنمای Full Images (مرجع قبلی)](./php/php-full-images.md)
-- [سیستم Build، Hash و Deduplication](./php/php-build-system.md)
-- [عیب‌یابی خطاهای PHP](./php/php-troubleshooting.md)
-- [خلاصه فنی و نتایج تست اولیه (انگلیسی)](./php-feature-system.md)
-- [گزارش ممیزی و فهرست‌برداری کامل Imageهای PHP](./php/php-image-inventory-audit.md)
+<div dir="rtl" align="right">
 
-### ابزار خط فرمان چنداستکه (`dev` CLI — MVP v1)
-- [راهنمای کامل `dev` CLI و ساخت Adapter جدید (`laravel`, `inertia-react`, `python`)](./cli/README.md)
+# فارسی
 
-### قالب‌های پروژه
-- [قالب ماژولار WordPress (`templates/wordpress/`) — تست‌شده با WP 7.2 و WooCommerce 11.4.1](../templates/wordpress/README.md)
-- [قالب ماژولار Laravel (`templates/laravel/`) — همراه پروفایل‌های اختیاری `vite` (Node 24 LTS)، `queue` و `scheduler`](../templates/laravel/README.md)
-- [قالب ماژولار Python (`templates/python/`) — FastAPI/Django/Worker روی `python:3.13.18-slim-bookworm` + `./src/.venv`](../templates/python/README.md)
-- [قالب ماژولار Node.js (`templates/node/`) — Express/Fastify/Nest/Next/Nuxt/Vite روی `node:24.24.0-alpine`](../templates/node/README.md)
-- [قالب ماژولار Go (`templates/go/`) — تست‌شده زنده روی `golang:1.27.5-alpine` با `--db postgres` و کش مشترک `1000:1000`](../templates/go/README.md)
-- [قالب ماژولار Rust (`templates/rust/`) — تست‌شده زنده روی `rust:1.100.1-bookworm` با `--db mariadb`، کش مشترک `cargo` و `clean-target`](../templates/rust/README.md)
+فهرست جامع مستندات **DockerLab `v2.0.0`** — زیرساخت ماژولار Docker و ابزار خط فرمان چنداستکه `dev`.
 
-### سرویس‌های مشترک (`dockerlab-infra` روی شبکه `dockerlab-services`)
-- [فایل Compose سرویس‌های مشترک (`compose.yml`)](../infrastructure/compose.yml)
-- [مانیفست نسخه‌ها و پورت‌ها (`services.json`)](../infrastructure/services.json)
-- [اسکریپت ساخت DB و User مجزا برای MariaDB (`create-project-db.sh`)](../infrastructure/database/scripts/create-project-db.sh)
-- [اسکریپت ساخت DB و Role مجزا برای PostgreSQL (`create-project-pg-db.sh`)](../infrastructure/database/scripts/create-project-pg-db.sh)
-- [پروفایل‌های `local-db` ایزوله (`infrastructure/db-profiles/`)](../infrastructure/db-profiles/local-mariadb.yml)
-- [راهنمای آپگرید و Rollback سرویس‌های مشترک دیتابیس (MariaDB و PostgreSQL)](./operations/database-upgrade-guide.md)
+> **ایمنی پیش از هر عملیات:** پیش از اجرای دستورات حذف یا پاک‌سازی، [DOCKER_SAFETY.md](../DOCKER_SAFETY.md)، [SECURITY.md](../SECURITY.md) و [AGENTS.md](../AGENTS.md) را مطالعه کنید.
 
-### زیرساخت Nginx مستقل (Phase 2)
-- [مستندات کامل Nginx مستقل](./nginx/README.md)
-- [معماری Nginx](./nginx/architecture.md)
-- [اتصال به PHP-FPM](./nginx/php-fpm-integration.md)
-- [نتایج تست واقعی Nginx](./nginx/testing.md)
+## شروع سریع و معماری
 
-### زیرساخت Apache مستقل (Phase 3)
-- [مستندات کامل Apache مستقل](./apache/README.md)
-- [معماری Apache](./apache/architecture.md)
-- [اتصال به PHP-FPM](./apache/php-fpm-integration.md)
-- [هم‌زیستی Apache و Nginx](./apache/nginx-coexistence.md)
-- [نتایج تست واقعی Apache](./apache/testing.md)
+- [شروع کار](./getting-started.md) · [معماری کلی](./architecture.md) · [مبانی Docker](./docker-fundamentals.md) · [راهنمای Docker Compose](./docker-compose-guide.md) · [نقشه راه](./roadmap.md)
+- [معماری نهایی Runtime، بایگانی پروژه و آمادگی CLI](./architecture/runtime-and-cli-readiness.md)
 
-### Imageها و Containerها
-- [مدیریت Imageها](./images/image-management.md)
-- [قوانین Tagging و Metadata](./images/image-tags.md)
-- [پاک‌سازی امن Imageها](./images/image-cleanup.md)
-- [مدیریت Containerها](./containers/container-management.md)
-- [مشاهده Logs و Debugging](./containers/logs-and-debugging.md)
-- [پایش منابع (RAM و CPU)](./containers/resource-monitoring.md)
+## ابزار `dev` CLI و عملیات (`v2.0.0`)
 
-### ذخیره‌سازی و شبکه
-- [مدیریت Volumeها](./storage/volumes.md)
-- [Bind Mountها](./storage/bind-mounts.md)
-- [Backup و Restore](./storage/backups.md)
-- [ایمنی داده‌ها](./storage/data-safety.md)
-- [شبکه‌های Docker](./networking/networks.md)
-- [Portها و دسترسی localhost](./networking/ports-and-access.md)
+- [راهنمای کامل `dev` CLI](./cli/README.md)
+- [راهنمای آپگرید و Rollback سرویس‌های مشترک دیتابیس](./operations/database-upgrade-guide.md)
+- [Compose سرویس‌های مشترک](../infrastructure/compose.yml) · [مانیفست نسخه‌ها](../infrastructure/services.json) · [سیاست تگ ایمیج‌ها](../infrastructure/image-policy.json) · [پروفایل‌های `local-db`](../infrastructure/db-profiles/local-mariadb.yml)
 
-### اسکریپت‌ها
-- [مرجع کامل اسکریپت‌ها](./scripts/scripts-reference.md)
-- [اسکریپت‌های Build](./scripts/build-scripts.md)
-- [اسکریپت‌های Profile و Resolve](./scripts/profile-scripts.md)
-- [اسکریپت Clean و Audit](./scripts/cleanup-scripts.md)
+## قالب‌های پروژه
 
-### Docker MCP و Antigravity
-- [راه‌اندازی Docker MCP](./mcp/docker-mcp-setup.md)
-- [اتصال به Antigravity](./mcp/antigravity-integration.md)
-- [سطوح دسترسی و محدودیت‌های فنی](./mcp/permissions.md)
-- [سیاست ایمنی MCP](./mcp/safety-policy.md)
+- [WordPress](../templates/wordpress/README.md) · [Laravel](../templates/laravel/README.md) · [Python](../templates/python/README.md) · [Node.js](../templates/node/README.md) · [Go](../templates/go/README.md) · [Rust](../templates/rust/README.md)
 
-### عیب‌یابی
-- [خطاهای رایج Docker](./troubleshooting/common-errors.md)
-- [مشکلات شبکه](./troubleshooting/networking.md)
-- [خطاهای Build](./troubleshooting/build-errors.md)
-- [مشکلات WSL2 و Docker Desktop](./troubleshooting/wsl-docker-desktop.md)
+## زیرساخت PHP، وب‌سرورها و سایر اسناد
+
+- **PHP Runtime:** [Dockerfile واحد](../infrastructure/php/Dockerfile) · [build.sh](../infrastructure/php/scripts/build.sh) · [verify.sh](../infrastructure/php/scripts/verify.sh) · [معماری PHP](./php/php-architecture.md) · [نسخه‌ها](./php/php-versions.md) · [Extensionها](./php/php-extensions.md) · [عیب‌یابی](./php/php-troubleshooting.md) · [آرشیو قدیمی](../archive/legacy-php-profiles/README.md)
+- **وب‌سرورها:** [مستندات Nginx](./nginx/README.md) · [مستندات Apache](./apache/README.md)
+- **مدیریت ایمیج، کانتینر، ذخیره و شبکه:** [ایمیج‌ها](./images/image-management.md) · [پاک‌سازی ایمیج‌ها](./images/image-cleanup.md) · [کانتینرها](./containers/container-management.md) · [Volumeها](./storage/volumes.md) · [بکاپ‌ها](./storage/backups.md) · [شبکه‌ها](./networking/networks.md)
+- **اسکریپت‌ها، MCP و عیب‌یابی:** [مرجع اسکریپت‌ها](./scripts/scripts-reference.md) · [راه‌اندازی MCP](./mcp/docker-mcp-setup.md) · [خطاهای رایج](./troubleshooting/common-errors.md) · [WSL2 و Docker Desktop](./troubleshooting/wsl-docker-desktop.md)
+
+</div>

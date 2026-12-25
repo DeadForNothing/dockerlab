@@ -1,59 +1,67 @@
-# راهنمای همکاری Antigravity با پروژه DockerLab (`AGENTS.md`)
+# DockerLab Agent Guidelines (`AGENTS.md`)
 
-این فایل مرجع اجباری Antigravity و هر دستیار هوش مصنوعی هنگام کار روی `~/DockerLab` است.
-همچنین قوانین کامل ایمنی در [DOCKER_SAFETY.md](./DOCKER_SAFETY.md) قرار دارند.
+[English](#english) | [فارسی](#فارسی)
 
 ---
+
+# English
+
+This document defines mandatory operational rules for AI coding assistants working inside `~/DockerLab`. See also [DOCKER_SAFETY.md](./DOCKER_SAFETY.md) and [SECURITY.md](./SECURITY.md).
+
+## 15 Mandatory Rules
+
+1. **Inspect before acting:** Check `docker ps -a`, `docker images`, `docker volume ls`, and `docker network ls` before any mutation.
+2. **Read Compose files first:** Inspect `compose.yml`, overlays, and active profiles before running Compose commands.
+3. **Inspect container data:** Before removing any container, verify whether it holds important mounts or state.
+4. **Never delete volumes without explicit approval:** Even if no active container is attached.
+5. **No `down -v`:** Never execute `docker compose down -v`.
+6. **No `volume prune` / `system prune --volumes`:** Strictly forbidden.
+7. **No destructive broad cleanups to fix an error.**
+8. **Preserve shared resources:** Shared runtime images, `dockerlab-services`, and shared DB/cache volumes do not belong to a single project.
+9. **Check consumers before rebuilding:** Check active/archived projects before rebuilding shared `dockerlab/php:*` images.
+10. **Default to dry-run:** Cleanup commands (`dev clean`, `./scripts/clean.sh`) always default to `--dry-run`.
+11. **Capture baseline state:** Record container IDs and `StartedAt` before risky operations.
+12. **Never expose secrets:** Never commit or print real credentials, tokens, `APP_KEY`, `APP_SECRET`, or DB passwords.
+13. **Explain destructive actions first:** State exact target resource and impact, propose a backup, and wait for explicit approval.
+14. **Err on the side of caution:** If ownership or impact is unclear, do not delete.
+15. **Report clearly:** Summarize actual command results, affected resources, and any remaining items.
+
+## Explicit Confirmation & MCP Policy
+- Destructive confirmation must name the exact resource (vague replies like "go ahead" never authorize volume/DB deletion).
+- Prefer read-only MCP tools (`dockerlab-docker-ro`) by default.
+- Keep shell scripts and Dockerfiles with `LF` line endings and executable bits (`+x`).
+- Run real verification tests before claiming completion.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+این فایل مرجع اجباری دستیارهای هوش مصنوعی هنگام کار روی `~/DockerLab` است. قوانین کامل ایمنی در [DOCKER_SAFETY.md](./DOCKER_SAFETY.md) و [SECURITY.md](./SECURITY.md) قرار دارند.
 
 ## قوانین ۱۵گانه اجباری
 
-1. **بررسی قبل از اقدام:** قبل از هر عملیات، وضعیت فعلی Docker (`docker ps -a`، `docker images`، `docker volume ls`، `docker network ls`) را بررسی کن.
-2. **بررسی Compose:** قبل از اجرای دستورهای Compose، فایل `docker-compose.yml` و Profileهای فعال را کامل بخوان.
-3. **بررسی داده‌های Container:** قبل از حذف هر Container، بررسی کن آیا داده مهم یا Mount حساس داخل آن وجود دارد یا نه.
-4. **ممنوعیت حذف Volume بدون تأیید:** Volumeها را هرگز بدون تأیید صریح و موردی حذف نکن؛ حتی اگر هیچ Container فعالی به آن متصل نباشد.
-5. **ممنوعیت `down -v`:** از `docker compose down -v` بدون تأیید صریح استفاده نکن.
-6. **ممنوعیت `system prune --volumes`:** هرگز از `docker system prune --volumes` یا `docker volume prune` استفاده نکن.
-7. **عدم پاک‌سازی گسترده برای رفع خطا:** برای حل یک مشکل، هرگز همه Containerها یا Volumeها را پاک نکن.
-8. **حفظ منابع مشترک:** منابع مشترک (Base Imageها، Profile Imageها، Networkها، Volumeها) را متعلق به یک پروژه تنها فرض نکن.
-9. **بررسی مصرف‌کننده‌ها پیش از Rebuild:** قبل از Build مجدد Imageهای مشترک (`dockerlab/php:*`)، پروژه‌های مصرف‌کننده آن‌ها را بررسی کن.
-10. **پیش‌فرض Dry Run:** عملیات Cleanup باید به‌صورت پیش‌فرض در حالت Dry Run اجرا شوند (`./scripts/clean.sh`).
-11. **ثبت وضعیت سیستم:** قبل از تغییر تنظیمات Docker Desktop یا WSL2، وضعیت فعلی را ثبت کن.
-12. **ممنوعیت افشای Secret:** هیچ Credential، Token یا Password واقعی را در مستندات یا فایل‌های قابل Commit قرار نده.
-13. **توضیح قبل از عملیات مخرب:** برای هر عملیات مخرب، ابتدا برنامه دقیق و اثر آن را توضیح بده، پیشنهاد Backup بده و منتظر تأیید بمان.
-14. **اصل احتیاط در ابهام:** اگر درباره مالکیت یا اثر یک منبع مطمئن نیستی، آن را حذف نکن.
-15. **گزارش پایانی شفاف:** در پایان هر تغییر، نتیجه واقعی، منابع تحت‌تأثیر و موارد تست‌نشده/باقی‌مانده را صریح گزارش کن.
+1. **بررسی قبل از اقدام:** پیش از هر عملیات وضعیت `docker ps -a`، `docker images`، `docker volume ls` و `docker network ls` را چک کنید.
+2. **بررسی Compose:** پیش از اجرای دستورات Compose، فایل `compose.yml` و پروفایل‌های فعال را کامل بخوانید.
+3. **بررسی داده‌های Container:** پیش از حذف هر کانتینر وجود داده یا Mount حساس را بررسی کنید.
+4. **ممنوعیت حذف Volume بدون تأیید صریح:** حتی اگر کانتینری به آن متصل نباشد.
+5. **ممنوعیت `down -v`.**
+6. **ممنوعیت `docker volume prune` و `docker system prune --volumes`.**
+7. **عدم پاک‌سازی گسترده برای رفع یک خطا.**
+8. **حفظ منابع مشترک:** ایمیج‌های پایه، شبکه `dockerlab-services` و Volumeهای مشترک متعلق به یک پروژه تنها نیستند.
+9. **بررسی مصرف‌کننده‌ها پیش از Rebuild ایمیج‌های مشترک (`dockerlab/php:*`).**
+10. **پیش‌فرض Dry-run:** دستورات پاک‌سازی (`dev clean` و `clean.sh`) همیشه پیش‌فرض `--dry-run` هستند.
+11. **ثبت وضعیت پایه پیش از تغییرات حساس.**
+12. **ممنوعیت افشا یا Commit کردن Secret واقعی.**
+13. **توضیح دقیق و پیشنهاد Backup پیش از هر عملیات مخرب.**
+14. **احتیاط در ابهام:** در صورت نامشخص بودن مالکیت، حذف نکنید.
+15. **گزارش پایانی شفاف از نتایج واقعی و منابع تحت‌تأثیر.**
 
----
+## سیاست تأیید صریح و MCP
 
-## سیاست تأیید صریح و آگاهانه
+- تأیید عملیات مخرب باید نام دقیق منبع را دربر داشته باشد (پاسخ‌های مبهم مجوز حذف نیستند).
+- در حالت پیش‌فرض از ابزارهای Read-only (`dockerlab-docker-ro`) استفاده کنید.
+- تمام اسکریپت‌های `.sh` و Dockerfileها باید خط‌پایان `LF` و مجوز `+x` داشته باشند.
 
-تأیید عملیات مخرب باید دقیقاً نام منبع و پیامد آن را شامل شود. مثال:
-
-```text
-این عملیات Volume زیر را حذف می‌کند:
-
-wp-lab_db_data
-
-این Volume شامل اطلاعات دیتابیس پروژه است.
-
-آیا اجازه حذف همین Volume را می‌دهی؟
-```
-
-تأییدهای مبهم مانند «ادامه بده» یا «هر کاری لازمه بکن» **هرگز** مجوز حذف Volume، دیتابیس یا منابع نامشخص نیستند.
-
----
-
-## سیاست استفاده از MCP
-
-- در حالت پیش‌فرض از ابزارهای **Read-only** (`dockerlab-docker-ro` و `docker-mcp-toolkit` با پروفایل `dockerlab`) استفاده کن.
-- هیچ Tool یا Workflow نباید تأیید کاربر را دور بزند.
-- اگر ابزار MCP محدودیت فنی دارد، این محدودیت را صریح گزارش کن.
-
----
-
-## قراردادهای توسعه در DockerLab
-
-- فایل‌های پروژه داخل WSL (`Ubuntu-24.04`) در مسیر `~/DockerLab` قرار دارند.
-- تمام اسکریپت‌های `.sh` و Dockerfileها باید با خط‌پایان `LF` ذخیره شوند و مجوز اجرا (`chmod +x`) داشته باشند.
-- قبل از ادعای صحت هر تغییر، تست واقعی در Container اجرا کن.
-- سراغ پروژه‌های واقعی، Nginx، Apache، Laravel، WordPress جدید یا CLI `dev` نرو مگر اینکه صریحاً درخواست شده باشد.
+</div>

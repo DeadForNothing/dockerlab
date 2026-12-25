@@ -1,4 +1,41 @@
-# گزارش جامع ممیزی و فهرست‌برداری Imageهای PHP در DockerLab
+# Comprehensive PHP Image Inventory & Audit Report
+
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
+> **Report type:** Analysis-Only / Strictly Read-Only Audit  
+> **Live audit date:** `2026-12-25`  
+> **Scope:** All PHP images present in Docker Engine (`~/DockerLab`)  
+> **Safety confirmation:** Zero images, tags, containers, networks, volumes, Dockerfiles, manifests, or scripts were deleted, rebuilt, edited, or renamed during this audit. Runtime checks used ephemeral `--rm` containers with no persistent mounts.
+
+## Executive Summary
+
+- Docker Engine held exactly **`21` unique images**: **`18` managed PHP images** (`dockerlab/php`) carrying **`42` tags** total, plus **`3` non-PHP images** (`dockerlab/nginx:stable`, `dockerlab/apache:stable`, `httpd:2.4.72-alpine`).
+- **Zero** legacy, dangling, untagged, or unknown images existed.
+- Logical sum of the 18 PHP images was **`14,549.3 MB`**, whereas actual disk usage for all 21 images (`docker system df`) was **`3.167 GB`** because **`52` of `67` distinct layers** were shared (build cache: `4.157 GB`, `1.125 GB` reclaimable).
+- The two questioned `p-HASH` tags are immutable canonical profile tags pointing to the exact same image IDs as `-development` (consuming zero extra disk space):
+  - `dockerlab/php:8.4-p-83ea485d1460` → Image ID `07a8ffe61fbd` (`dockerlab/php:8.4-development`, `8.4-imagick-redis-xdebug`).
+  - `dockerlab/php:8.5-p-412f8a9be471` → Image ID `df337d154bdc` (`dockerlab/php:8.5-development`, `8.5-imagick-redis-xdebug`).
+
+## Key Findings
+
+- **Profile Hash Meaning (`common.sh:366-449`):** `p` stands for `profile` (`<php_version>-p-<hash12>`). The SHA-256 hash covers `schema_version`, `manifest_version`, `php_version`, `base_manifest_hash`, sorted unique extensions, full JSON definitions + installer SHA-256 hashes, `install.sh`, `_helpers.sh`, and `Dockerfile.profile`. There are 15 `-p-<hash12>` tags total (5 per PHP version).
+- **Verified Runtime Across All 18 Images:** Composer **`2.11.4`**, PHP-CLI (`--entrypoint php`), and `php-fpm -tt` passed 100%; `display_errors` defaults to `Off`; `xdebug.mode` defaults to `off`; module counts match manifests with 0 discrepancies (`42/42/44` for `base` up to `46/46/48` for `full`).
+- **Profile Size Overhead Over Base:** `redis` `+5.4 MB`, `imagick` `+96.4 MB`, `imagick-redis` `+101.8 MB`, `development` `+105.1 MB`, `full` `+105.6 MB`. Because profiles branch flatly from `base`, ImageMagick layers (~`96.4 MB`) repeat across 4 profiles per PHP version.
+- **Containers & References:** `docker ps -a` showed `0` containers. No Compose file hardcoded `-p-*` tags; test scripts in `infrastructure/nginx/scripts/test.sh` and `infrastructure/apache/scripts/test.sh` referenced named tags.
+- **Production Suitability:** `development` and `full` contain `xdebug 3.5.3` and are **not** production-safe; `base`, `redis`, `imagick`, `wordpress`, and `imagick-redis` should be paired with `config/production.ini`.
+- **Minor Inconsistencies Noted (no code changed):** inherited `org.dockerlab.extensions.hash = none` on profiles, `org.dockerlab.profile.name = custom` on dynamically built aliases, `org.dockerlab.*` (PHP) vs `com.dockerlab.*` (Nginx/Apache) label prefixes, repeated `imagick` layer size, and verbose `docker images` output.
+
+*(All complete inventory tables, exact hashes, layer counts, code snippets, and detailed Q&A are preserved in full in the Persian section below.)*
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
 
 > **نوع گزارش:** Analysis-Only / Strictly Read-Only Audit  
 > **تاریخ بررسی زنده:** `2026-12-25`  
@@ -137,7 +174,7 @@ PHP Version (8.3 / 8.4 / 8.5)
 
 ## 6. ماتریس Extensionهای واقعی (تست‌شده داخل کانتینرهای `--rm`)
 
-تمام ۱۸ Image بررسی شدند و **۱۰۰٪ مطابق Manifest 선언‌شده بودند (۰ ناهماهنگی)**:
+تمام ۱۸ Image بررسی شدند و **۱۰۰٪ مطابق Manifest تعریف‌شده بودند (۰ ناهماهنگی)**:
 
 | Profile | تعداد ماژول (8.3 / 8.4 / 8.5) | Core (۱۰ مورد) | `redis` | `imagick` | `soap` | `xdebug` |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -276,3 +313,5 @@ PHP Version (8.3 / 8.4 / 8.5)
 1. در صورت تمایل به خلوت‌کردن لیست `docker images`: می‌توانید فقط ترکیب‌های غیرضروری (مثل `imagick-redis` اگر همه پروژه‌ها روی `development` یا `wordpress` هستند) را در یک تصمیم جداگانه بررسی کنید — **فعلاً هیچ چیزی حذف نشده است.**
 2. در نسخه آینده `schema_version = 2` سیستم PHP: یکسان‌سازی Labelها با `com.dockerlab.*`، اصلاح مقدار `extensions.hash` روی Profileها، و اختیاری‌کردن Slug Tagهای بسیار طولانی.
 3. تأیید شما برای شروع فاز بعدی Roadmap: **زیرساخت مشترک MariaDB و Redis**.
+
+</div>

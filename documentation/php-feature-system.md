@@ -1,5 +1,11 @@
 # DockerLab PHP Feature Profile System — Architecture
 
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
 ## 1. Goals & Constraints
 
 The DockerLab PHP Feature Profile System provides a single, maintainable, reproducible mechanism to build, reuse, inspect, and safely clean PHP Docker images across **PHP 8.3**, **PHP 8.4**, and **PHP 8.5**.
@@ -177,3 +183,25 @@ Also verified:
 - **Config overrides**: base default `display_errors` off, `development.ini` on (`1`), `production.ini` off.
 - **Inspect & clean**: `inspect-image.sh 8.5 redis imagick` reported `Hash Check: MATCH (2fcab329548d)`; `clean.sh --dry-run` matched only DockerLab-managed PHP images (no unmanaged images, volumes, or databases).
 - **Note**: The `development` profile (`redis`, `imagick`, `xdebug`) was not pre-built separately because all three extensions were built and tested via `full`; run `./scripts/build-all-profiles.sh` whenever you want `development` pre-tagged too.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+## خلاصه معماری PHP Feature Profile System
+
+این سند مرجع معماری تاریخی **سیستم Profileمحور PHP** در مسیر `~/DockerLab/infrastructure/php` برای نسخه‌های **PHP 8.3**، **PHP 8.4** و **PHP 8.5** است:
+
+- **اصول کلیدی:** یک Base Image به ازای هر نسخه PHP (`dockerlab/php:<version>-base` از `php:<version>-fpm-bookworm` + `composer:2.11`)، یک `Dockerfile.profile` لایه‌بندی‌شده روی آن، یک Image مشترک برای PHP-FPM و PHP-CLI (`--entrypoint php`)، Deduplication مبتنی بر محتوا (`dockerlab/php:<version>-p-<hash12>`) و تشخیص صریح `STALE` از طریق Labelهای `org.dockerlab.manifest.hash`، `org.dockerlab.base.hash` و `org.dockerlab.profile.hash`.
+- **`$PHPIZE_DEPS`:** در Base باقی می‌ماند تا از نصب مجدد ابزارهای کامپایل در هر لایه Profile جلوگیری شود، اما Headerهای `-dev` اختصاصی پس از نصب حذف و کتابخانه‌های Runtime با `apt-mark manual` محافظت می‌شوند.
+- **الگوریتم Hash (`scripts/common.sh` — `resolve_spec_json`):** `base_manifest_hash` از نسخه‌ها، Composer، `core.json`، `Dockerfile` و فایل‌های `config/*.ini` محاسبه می‌شود. `profile_hash` شامل `base_manifest_hash`، آرایه مرتب و یکتای Extensionها، تعریف آن‌ها در `manifests/extensions.json`، هش اسکریپت‌های `extensions/*.sh` و `Dockerfile.profile` است.
+- **Registry و تست خودکار:** `redis 6.4.0`، `imagick 3.8.1`، `soap (bundled)` و `xdebug 3.5.3` (پیش‌فرض `xdebug.mode = off`). اسکریپت `extensions/install.sh` پیش و پس از نصب، خروجی `php -m` را مقایسه می‌کند، `php_check` واقعی هر افزونه را اجرا می‌کند و `php-fpm -tt` را می‌آزماید.
+- **جداسازی تنظیمات:** `config/php.ini` به‌عنوان `90-dockerlab-base.ini` فعال است (`display_errors = Off`)؛ `development.ini` و `production.ini` در `/etc/dockerlab/php/` نگهداری می‌شوند تا به‌صورت `:ro` روی `95-dockerlab-env.ini` Mount شوند و Override پروژه روی `99-project.ini` قرار گیرد.
+- **Resolve از YAML و ایمنی:** `scripts/resolve-profile.sh --config <project.yaml>` و `build-profile.sh --print-image --config <project.yaml>` قرارداد اتصال آینده به CLI هستند. `clean.sh` فقط Imageهای دارای `org.dockerlab.managed=true` و `org.dockerlab.component=php` را بررسی و پیش از حذف، `docker ps -a` را چک می‌کند.
+- **خلاصه راستی‌آزمایی (`2026-12-25`):** تمامی ۱۵ هدف `base`، `redis`، `imagick`/`wordpress`، `imagick-redis` و `full` روی PHP `8.3.38`، `8.4.29` و `8.5.14` با Composer `2.11.4` و `php-fpm -tt` موفق بودند. Deduplication مستقل از ترتیب (`2fcab329548d`)، بی‌اعتبارسازی Manifest (`86f95f9ade92 -> d2ab12f12b7d`)، Resolve از `examples/project-config.example.yaml` و ایمنی `clean.sh --dry-run` همگی تأیید شدند.
+
+*(متن کامل انگلیسی شامل تمامی جداول و جزییات دقیق در بخش بالا قرار دارد.)*
+
+</div>

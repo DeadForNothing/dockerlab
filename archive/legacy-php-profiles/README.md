@@ -1,3 +1,7 @@
+> **Archived / Historical Document | سند تاریخی بایگانی‌شده:**
+> These files are kept for historical reference only and are **not used** by DockerLab `v2.0.0`.
+> این فایل‌ها صرفاً برای حفظ تاریخچه نگهداری می‌شوند و در معماری فعال `v2.0.0` استفاده نمی‌شوند.
+
 # آرشیو فایل‌های قدیمی سیستم Profileمحور PHP
 
 این پوشه صرفاً برای حفظ تاریخچه نگهداری می‌شود و **هیچ‌یک از فایل‌های آن در معماری فعال DockerLab استفاده نمی‌شوند.**

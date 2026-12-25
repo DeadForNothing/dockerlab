@@ -1,21 +1,17 @@
-# قوانین ایمنی Docker در پروژه DockerLab (`DOCKER_SAFETY.md`)
+# Docker Safety Policy (`DOCKER_SAFETY.md`)
 
-این سند مرجع اصلی و اجباری تمام عملیات Docker در DockerLab است. هیچ کاربر، اسکریپت یا دستیار هوش مصنوعی (از جمله Antigravity) مجاز نیست خلاف این قوانین عمل کند.
-
----
-
-## 1. اصل طلایی: حفاظت مطلق از داده‌ها
-
-**هیچ‌وقت فرض نکن یک Volume بلااستفاده است فقط چون در حال حاضر Container فعالی به آن متصل نیست.**
-
-مثال واقعی در همین محیط: Volume با نام `wp-lab_db_data` ممکن است در حالتی که صفر Container فعال است همچنان **162.5MB داده واقعی دیتابیس** داشته باشد.
+[English](#english) | [فارسی](#فارسی)
 
 ---
 
-## 2. دستورات ممنوع بدون تأیید صریح و مشخص کاربر
+# English
 
-اجرای هیچ‌یک از دستورات زیر بدون تأیید صریح، مشخص و موردی کاربر مجاز **نیست**:
+This document is the binding safety contract for all Docker operations in DockerLab.
 
+## 1. Golden Rule: Absolute Data Preservation
+**Never assume a Docker volume is unused just because no running container is currently attached to it.** Persistent database volumes remain intact on disk even when stopped or archived.
+
+## 2. Forbidden Commands (Without Explicit Per-Resource Approval)
 ```bash
 docker compose down -v
 docker volume rm
@@ -27,104 +23,64 @@ docker container prune
 docker system prune
 ```
 
-همچنین موارد زیر نیازمند تأیید صریح هستند:
+Also requiring explicit confirmation: deleting any volume, DB data, project bind mounts, shared images/networks, unrelated containers, or running destructive SQL (`DROP`, `TRUNCATE`, unrestricted `DELETE`).
 
-- حذف هر نوع Volume (حتی اگر `LINKS = 0` باشد)
-- حذف داده‌های دیتابیس (MariaDB/MySQL/Redis)
-- حذف Bind Mountهای پروژه یا فایل‌های پروژه
-- حذف Imageهایی که ممکن است توسط پروژه دیگری استفاده شوند
-- حذف Networkهای مشترک
-- حذف Containerهای پروژه‌های خارج از DockerLab
-- اجرای اسکریپت‌های Clean یا Reset با اثر تخریبی
-- اجرای دستورات SQL حذف یا بازنشانی (`DROP`, `TRUNCATE`, `DELETE` بدون محدودیت)
+## 3. 7-Step Volume Deletion Protocol
+1. Check attached containers (`docker ps -a --filter volume=<name>`).
+2. Identify exact volume name and owner project/label.
+3. Inspect mountpoint/metadata (`docker volume inspect <name>`).
+4. Explain exactly what data will be permanently destroyed.
+5. Offer a backup method (`mariadb-dump`, `pg_dump`, or archive).
+6. State the exact volume name explicitly.
+7. Wait for explicit confirmation naming that exact volume.
 
----
+## 4. Operation Categories
+- **Safe:** `docker ps`, `images`, `volume ls`, `network ls`, `inspect`, `logs`, `stats --no-stream`, `system df`, `compose config/ps/logs/up/stop/start/restart`.
+- **Caution:** `compose down` (without `-v`), `image rm`/`rmi`, `container rm`, `network rm`, `builder prune`, retagging/rebuilding shared images.
+- **Destructive:** permanent deletion of data, volumes, DBs, or project directories (explicit approval required).
 
-## 3. پروتکل اجباری ۷ مرحله‌ای قبل از هرگونه حذف Volume
-
-1. تمام Containerهای متصل به Volume را بررسی کن (`docker ps -a --filter volume=<name>`).
-2. نام دقیق Volume و پروژه مالک آن (`com.docker.compose.project` یا Label اختصاصی) را مشخص کن.
-3. Mountpoint و اطلاعات موجود را بررسی کن (`docker volume inspect <name>`).
-4. دقیقاً توضیح بده حذف آن چه داده‌هایی را برای همیشه از بین می‌برد.
-5. پیش از حذف، روش Backup ارائه بده (مثلاً `mysqldump` یا آرشیو `tar`).
-6. نام دقیق منبع هدف را صریح اعلام کن.
-7. تا دریافت **تأیید صریح برای همان منبع مشخص** هیچ دستوری اجرا نکن.
-
-نمونه پیام تأیید استاندارد:
-
-```text
-این عملیات Volume زیر را حذف می‌کند:
-
-wp-lab_db_data
-
-این Volume شامل اطلاعات دیتابیس پروژه است (162.5 MB).
-در حال حاضر Container فعالی به آن متصل نیست، اما داده‌ها همچنان روی دیسک قرار دارند.
-
-آیا اجازه حذف همین Volume را می‌دهی؟
-```
-
-> پاسخ‌های کلی مثل «ادامه بده» یا «اوکی» **مجوز حذف منابع نامشخص نیستند**.
+## 5. Ownership Labels & Safe Cleanup
+- Never rely solely on substring matching; use labels (`com.dockerlab.managed=true`, `com.dockerlab.component`, `com.docker.compose.project`).
+- `dev clean` (`cleanup`) and `infrastructure/php/scripts/clean.sh` default to **`--dry-run`**.
+- `dev clean --dry-run` counts image references across `running`, `stopped`, `configured`, and **`archived`** projects, and activates `fail-safe` refusal if any `dockerlab.yml` is unreadable. Custom `refcount=0` images are removed only with explicit `--execute --unused-images`.
 
 ---
 
-## 4. دسته‌بندی عملیات Docker
+<div dir="rtl" align="right">
 
-### الف) عملیات امن (Safe Operations)
+# فارسی
 
-به‌صورت پیش‌فرض مجاز هستند (اما همچنان باید اثرشان روی سایر پروژه‌ها بررسی شود):
+این سند مرجع اصلی و اجباری تمام عملیات Docker در DockerLab است.
 
-- `docker ps` / `docker ps -a`
-- `docker images`
-- `docker volume ls`
-- `docker network ls`
-- `docker inspect`
-- `docker logs`
-- `docker stats --no-stream`
-- `docker system df`
-- `docker compose config`
-- `docker compose ps`
-- `docker compose logs`
-- `docker compose up`
-- `docker compose stop`
-- `docker compose start`
-- `docker compose restart`
+## ۱. اصل طلایی: حفاظت مطلق از داده‌ها
 
-### ب) عملیات نیازمند احتیاط (Caution Operations)
+**هیچ‌وقت فرض نکنید یک Volume بلااستفاده است فقط چون در حال حاضر Container فعالی به آن متصل نیست.**
 
-قبل از اجرا، اثر آن‌ها روی سرویس‌ها و پروژه‌های دیگر باید بررسی و گزارش شود:
+## ۲. دستورات ممنوع بدون تأیید صریح و موردی
 
-- `docker compose down` (بدون `-v`)
-- `docker image rm` / `docker rmi`
-- `docker container rm`
-- `docker network rm`
-- `docker builder prune`
-- تغییر Tag Imageهای مشترک
-- Build مجدد Imageهای مشترک (ممکن است روی چند پروژه اثر بگذارد)
+اجرای دستورات `docker compose down -v`، `docker volume rm`، `docker volume prune`، `docker system prune --volumes`، `docker system prune -a`، `docker rm -v`، `docker container prune` و `docker system prune` بدون تأیید صریح کاربر مجاز نیست.
 
-### پ) عملیات مخرب (Destructive Operations)
+## ۳. پروتکل ۷ مرحله‌ای پیش از حذف هر Volume
 
-هرگونه حذف دائمی داده، Volume، دیتابیس، فایل پروژه یا منابع مشترک.
+1. بررسی کانتینرهای متصل (`docker ps -a --filter volume=<name>`).
+2. تشخیص نام دقیق Volume و Label/پروژه مالک.
+3. بررسی Mountpoint و متادیتا (`docker volume inspect <name>`).
+4. توضیح دقیق داده‌هایی که حذف خواهند شد.
+5. ارائه روش Backup (`mariadb-dump` / `pg_dump` / آرشیو).
+6. اعلام صریح نام دقیق Volume.
+7. صبر تا تأیید صریح کاربر برای همان منبع مشخص (تأییدهای مبهم مثل «اوکی» یا «ادامه بده» مجوز نیستند).
 
-اجرا **فقط با تأیید صریح و موردی کاربر** مجاز است.
+## ۴. دسته‌بندی عملیات و مالکیت بر پایه Label
 
----
+- **امن:** `ps`، `images`، `volume ls`، `network ls`، `inspect`، `logs`، `stats --no-stream`، `system df`، `compose config/ps/logs/up/stop/start/restart`.
+- **نیازمند احتیاط:** `compose down` (بدون `-v`)، `rmi`، `container rm`، `network rm`، `builder prune` و Rebuild ایمیج‌های مشترک.
+- **مخرب:** هرگونه حذف دائمی داده، Volume یا پوشه پروژه (فقط با تأیید صریح).
+- تشخیص مالکیت فقط بر اساس Label (`com.dockerlab.managed=true`، `org.dockerlab.managed=true`، `com.dockerlab.component`، `com.docker.compose.project`).
 
-## 5. قوانین مالکیت و Labelها
+## ۵. قوانین پاک‌سازی امن (`dev clean` و `clean.sh`)
 
-هیچ‌وقت صرفاً با تطبیق بخشی از نام (Substring matching) مالکیت یک منبع را قطعی فرض نکن.
+- پیش‌فرض همیشه **`--dry-run`** است.
+- در `v2.0.0`، دستور `dev clean` ارجاعات ایمیج را در تمام پروژه‌های `running`، `stopped`، `configured` و **`archived`** می‌شمارد و در صورت ناخوانا بودن `dockerlab.yml` یک پروژه، با `fail-safe` متوقف می‌شود. حذف تگ‌های سفارشی `refcount=0` فقط با `--execute --unused-images` انجام می‌گیرد.
+- Volumeهای مشترک (`dockerlab_mariadb_data`، `dockerlab_postgres_data`، `dockerlab_redis_data`) و کش‌های مشترک هرگز توسط `clean` حذف نمی‌شوند.
 
-تشخیص مالکیت DockerLab باید بر پایه Label باشد:
-
-- `org.dockerlab.managed=true` (Label فعلی Imageهای PHP DockerLab)
-- `com.dockerlab.managed=true` (Label استاندارد آینده برای سرویس‌های جدید DockerLab)
-- `com.dockerlab.component=<component>` / `org.dockerlab.component=<component>`
-- `com.docker.compose.project=<project>` (Labelهای استاندارد Docker Compose)
-
----
-
-## 6. قوانین سیستم Clean
-
-- حالت پیش‌فرض اسکریپت `infrastructure/php/scripts/clean.sh` همیشه **Dry Run** است و هیچ چیزی را حذف نمی‌کند.
-- حذف واقعی فقط با Flag صریح `--execute` و انتخاب Scope مشخص (`--stale` یا `--images`) انجام می‌شود.
-- Volumeها، دیتابیس‌ها، Networkها و Imageهای خارج از DockerLab **هرگز** توسط `clean.sh` حذف نمی‌شوند.
-- هیچ دستور Prune سراسری روی Docker در اسکریپت‌های پروژه استفاده نمی‌شود.
+</div>

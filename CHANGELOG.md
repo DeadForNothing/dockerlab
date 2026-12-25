@@ -1,0 +1,77 @@
+# Changelog
+
+[English](#english) | [فارسی](#فارسی)
+
+---
+
+# English
+
+All notable changes to DockerLab are documented here (derived from actual Git release tags).
+
+## `v2.0.0` (2026-12-25)
+- Added optional per-project `local-db` profiles (`infrastructure/db-profiles/local-mariadb.yml` and `local-postgres.yml`) via `dev create --db-version <tag>`, with automatic PostgreSQL mount path selection (`<=17` → `/var/lib/postgresql/data`, `>=18` → `/var/lib/postgresql`) and `db_mode: shared|local` tracking in `dockerlab.yml`, `archive-meta.json`, and snapshot metadata.
+- Added `dev upgrade <project> php --version <8.x> [--force]` with pure-Python `composer.json` (`require.php` & `ext-*`) compatibility checks, live `PHP_MAJOR_MINOR` verification, and automatic rollback.
+- Added image reference counting across `running`, `stopped`, `configured`, and `archived` projects in `dev clean` with `fail-safe` protection and explicit `--unused-images` flag.
+- Added shared database upgrade & rollback guide (`documentation/operations/database-upgrade-guide.md`).
+- Standardized bilingual EN/FA documentation across the repository (keeping `templates/*/guide.md` English-only for terminal output) and added `CONTRIBUTING.md`, `SECURITY.md`, and `CHANGELOG.md`.
+
+## `v1.9.0`
+- Added `infrastructure/image-policy.json` allowlist and `dev images tags <service> [--refresh]` with 24h local cache (`~/.dockerlab/cache/tags/`) and zero-HTTP `dev __complete` integration.
+- Migrated WordPress and Laravel webservers to official pinned `nginx:*-alpine` and `httpd:*-alpine` images with read-only base config mounts.
+- Added `--web-tag`, `dev web switch <project> <nginx|apache>`, and `dev upgrade <project> web --tag <tag>` with Config Test Gate, `.htaccess` parity warning, zero PHP restart, and automatic rollback.
+
+## `v1.8.0`
+- Added online database snapshots (`dev snapshot {create,list,restore,delete}`) for MariaDB and PostgreSQL with mode-`0600` storage, SHA-256 verification, and Git metadata.
+- Added mid-project optional service management (`dev service {list,add,remove} redis`).
+- Added `--app-version` support (data-driven via `adapter.json`) and `opcache.revalidate_freq = 0` dev override in WordPress/Laravel templates.
+
+## `v1.7.0`
+- Added grouped English `dev --help`, `dev help`, `dev --version`, and dynamic `dev guide` system.
+- Added dependency-free Bash and Zsh tab completion powered by fast hidden `dev __complete` (zero Docker calls).
+
+## `v1.6.0`
+- Added optional shared PostgreSQL profile (`--profile postgres`), `--db mariadb|postgres|none` selection, Go and Rust adapters, and shared cache volume ownership initialization.
+
+## `v1.5.0`
+- Added modular `node` adapter on pinned `node:24.24.0-alpine` with optional `worker` profile.
+
+## `v1.4.0`
+- Added modular `python` adapter with local `./src/.venv` and optional `worker` profile.
+
+## `v1.3.0`
+- Added `dev php {list,enable,disable,check}` commands and short `dev clean` alias.
+
+## `v1.2.0`
+- Added modular `laravel` adapter with optional `vite`, `queue`, and `scheduler` profiles.
+
+## `v1.1.1`
+- Fixed multi-profile switching, teardown verification after `archive`/`delete`, and gzip database restore in `dev` CLI.
+
+## `v1.1.0`
+- Added multi-stack `dev` CLI MVP and `wordpress` adapter.
+
+## `v1.0.0`
+- Finalized DockerLab v1 modular WordPress infrastructure with canonical shared PHP images (`8.3`, `8.4`, `8.5`), independent Nginx/Apache, and shared MariaDB/Redis/phpMyAdmin services.
+
+---
+
+<div dir="rtl" align="right">
+
+# فارسی
+
+فهرست تغییرات کلیدی DockerLab بر اساس تگ‌های واقعی Git:
+
+- **`v2.0.0`:** افزودن پروفایل‌های ایزوله `local-db` با `--db-version` (مدیریت خودکار مسیر Volume در PostgreSQL `<=17` و `>=18`)، `dev upgrade <project> php --version <8.x>` با گارد `composer.json` و Rollback خودکار، شمارش ارجاع ایمیج در `dev clean` با حفاظت از پروژه‌های `archived` و `fail-safe`، راهنمای آپگرید سرویس‌های مشترک DB، استانداردسازی کامل مستندات دوزبانه EN/FA و افزودن `CONTRIBUTING.md`، `SECURITY.md` و `CHANGELOG.md`.
+- **`v1.9.0`:** لیست سفید `image-policy.json`، دستور `dev images tags` با کش ۲۴ ساعته، mount فقط-خواندنی کانفیگ‌های وب‌سرور روی ایمیج‌های رسمی `nginx:*-alpine`/`httpd:*-alpine`، `--web-tag`، `dev web switch` و `dev upgrade web` با Config Test Gate و Rollback خودکار.
+- **`v1.8.0`:** Snapshot آنلاین دیتابیس (`dev snapshot`) با مجوز `0600` و SHA-256، مدیریت ایمن Redis وسط پروژه (`dev service`)، `--app-version` و `opcache.revalidate_freq = 0`.
+- **`v1.7.0`:** راهنمای انگلیسی `dev --help`/`dev help`/`dev guide` و Tab Completion بدون وابستگی برای Bash/Zsh.
+- **`v1.6.0`:** پروفایل اختیاری PostgreSQL، انتخاب `--db mariadb|postgres|none`، آداپترهای `go` و `rust` و مدیریت مالکیت Volumeهای کش مشترک.
+- **`v1.5.0`:** آداپتر `node` روی `node:24.24.0-alpine` همراه پروفایل `worker`.
+- **`v1.4.0`:** آداپتر `python` با `./src/.venv` و پروفایل `worker`.
+- **`v1.3.0`:** دستورات `dev php {list,enable,disable,check}` و alias کوتاه `dev clean`.
+- **`v1.2.0`:** آداپتر `laravel` با پروفایل‌های اختیاری `vite`، `queue` و `scheduler`.
+- **`v1.1.1`:** اصلاح سوییچ چندپروفایلی، راستی‌آزمایی teardown و restore فایل‌های `sql.gz`.
+- **`v1.1.0`:** نسخه MVP چنداستکه `dev` CLI و آداپتر `wordpress`.
+- **`v1.0.0`:** نهایی‌سازی زیرساخت پایه DockerLab v1 با ایمیج‌های مشترک PHP (`8.3`/`8.4`/`8.5`)، Nginx/Apache مستقل و سرویس‌های مشترک MariaDB/Redis/phpMyAdmin.
+
+</div>
