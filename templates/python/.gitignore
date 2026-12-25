@@ -1,0 +1,23 @@
+# Secrets
+.env
+*.env
+.env.local
+.env.*.local
+!.env.example
+src/.env
+
+# Python virtualenvs & caches
+src/.venv/
+src/__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Logs, dumps & temp files
+*.log
+*.sql
+*.sql.gz
+*.tmp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,98 @@
+# DockerLab Modular Python Template (FastAPI / Django / APIs / Background Workers)
+# Zero custom per-project images — reuses official pinned python:3.13.18-slim-bookworm
+# with packages isolated inside ./src/.venv (owned by HOST_UID:HOST_GID).
+#
+# Stop safely (NEVER pass -v): docker compose down
+
+name: ${COMPOSE_PROJECT_NAME:-dl-python-app}
+
+services:
+  app:
+    image: ${PYTHON_IMAGE:-python:3.13.18-slim-bookworm}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-python-app}"
+      com.dockerlab.component: "python-app"
+      com.dockerlab.type: "python"
+    environment:
+      HOME: /tmp
+      PIP_CACHE_DIR: /tmp/.pip-cache
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      VIRTUAL_ENV: /app/.venv
+      PATH: /app/.venv/bin:/usr/local/bin:/usr/bin:/bin
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${APP_CMD:-}" ]; then
+          exec sh -c "${APP_CMD}";
+        elif [ -f /app/main.py ] && [ -x /app/.venv/bin/uvicorn ]; then
+          exec /app/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --reload;
+        else
+          echo "[python] Empty mode: add your app in src/ (and set APP_CMD in .env if not FastAPI main:app). Waiting...";
+          exec sleep infinity;
+        fi
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    volumes:
+      - ./src:/app
+    networks:
+      edge:
+        aliases:
+          - app
+      dockerlab-services: {}
+
+  worker:
+    image: ${PYTHON_IMAGE:-python:3.13.18-slim-bookworm}
+    profiles: ["worker"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    depends_on:
+      - app
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-python-app}"
+      com.dockerlab.component: "worker"
+      com.dockerlab.type: "python"
+    environment:
+      HOME: /tmp
+      PIP_CACHE_DIR: /tmp/.pip-cache
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      VIRTUAL_ENV: /app/.venv
+      PATH: /app/.venv/bin:/usr/local/bin:/usr/bin:/bin
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${WORKER_CMD:-}" ]; then
+          exec sh -c "${WORKER_CMD}";
+        elif [ -f /app/worker.py ] && [ -x /app/.venv/bin/python ]; then
+          exec /app/.venv/bin/python /app/worker.py;
+        else
+          echo "[python-worker] No worker.py or WORKER_CMD configured. Waiting...";
+          exec sleep infinity;
+        fi
+    volumes:
+      - ./src:/app
+    networks:
+      - edge
+      - dockerlab-services
+
+networks:
+  edge:
+    name: dl-edge-${PROJECT_NAME:-python-app}
+    driver: bridge
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-python-app}"
+      com.dockerlab.role: "edge"
+  # External shared services network (never removed by project `compose down`)
+  dockerlab-services:
+    external: true
+    name: dockerlab-services

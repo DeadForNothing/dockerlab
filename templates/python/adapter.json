@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "stack": "python",
+  "description": "Modular Python (FastAPI/Django/Worker, pinned slim-bookworm + local .venv)",
+  "projects_dir": "~/Projects/other",
+  "compose_file": "compose.yml",
+  "config_file": "dockerlab.yml",
+  "env_example": ".env.example",
+  "python_image": "python:3.13.18-slim-bookworm",
+  "default_runtime": {
+    "name": "python",
+    "version": "3.13.18",
+    "version_env_key": "PYTHON_VERSION",
+    "supported_versions": ["3.13.18", "3.14.9", "3.12.16"],
+    "service": "app"
+  },
+  "allowed_webservers": ["none"],
+  "default_webserver": "none",
+  "ports": [
+    {
+      "name": "app",
+      "env_key": "APP_PORT",
+      "default": 8000,
+      "primary": true
+    }
+  ],
+  "url_env_keys": [],
+  "services": {
+    "mariadb": {
+      "enabled_default": true,
+      "mode": "shared"
+    },
+    "redis": {
+      "enabled_default": true,
+      "mode": "shared",
+      "prefix_env": "REDIS_PREFIX",
+      "db_index_env": "REDIS_DATABASE"
+    }
+  },
+  "secrets": ["APP_SECRET"],
+  "modes": ["fresh", "empty"],
+  "default_mode": "fresh",
+  "healthcheck": {
+    "path": "/healthz",
+    "expected_codes": [200]
+  },
+  "hooks": {
+    "post_create": "adapter.sh post_create",
+    "sync_env": "adapter.sh sync_env",
+    "post_start": "adapter.sh post_start",
+    "install": "adapter.sh install",
+    "test": "adapter.sh test",
+    "shell": "adapter.sh shell",
+    "freeze": "adapter.sh freeze"
+  }
+}
