@@ -49,10 +49,16 @@
     "path": "/healthz",
     "expected_codes": [200]
   },
+  "detect": {
+    "weight": 40,
+    "all_of": ["package.json"]
+  },
   "hooks": {
     "post_create": "adapter.sh post_create",
     "sync_env": "adapter.sh sync_env",
     "post_start": "adapter.sh post_start",
+    "inspect": "adapter.sh inspect",
+    "install_deps": "adapter.sh install",
     "install": "adapter.sh install",
     "build": "adapter.sh build",
     "test": "adapter.sh test",

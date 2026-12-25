@@ -38,7 +38,7 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8084}:${APP_INTERNAL_PORT:-8084}"
     volumes:
-      - ./src:/app
+      - ${SOURCE_DIR:-./src}:/app
       - cargo_cache:/cargo-cache
     networks:
       edge:
@@ -75,7 +75,7 @@ services:
           exec sleep infinity;
         fi
     volumes:
-      - ./src:/app
+      - ${SOURCE_DIR:-./src}:/app
       - cargo_cache:/cargo-cache
     networks:
       - edge

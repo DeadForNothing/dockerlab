@@ -63,10 +63,16 @@
     "path": "/healthz",
     "expected_codes": [200]
   },
+  "detect": {
+    "weight": 80,
+    "all_of": ["go.mod"]
+  },
   "hooks": {
     "post_create": "adapter.sh post_create",
     "sync_env": "adapter.sh sync_env",
     "post_start": "adapter.sh post_start",
+    "inspect": "adapter.sh inspect",
+    "install_deps": "adapter.sh tidy",
     "tidy": "adapter.sh tidy",
     "build": "adapter.sh build",
     "test": "adapter.sh test",

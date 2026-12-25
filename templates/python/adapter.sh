@@ -24,6 +24,18 @@ read_root_env() {
     printf '%s' "${def}"
 }
 
+resolve_src_dir() {
+    local raw="${DL_SOURCE_DIR:-$(read_root_env SOURCE_DIR '')}"
+    if [[ -z "${raw}" || "${raw}" == "./src" || "${raw}" == "src" ]]; then
+        printf '%s' "${PROJ}/src"
+    elif [[ "${raw}" == /* ]]; then
+        printf '%s' "${raw}"
+    else
+        printf '%s' "${PROJ}/${raw}"
+    fi
+}
+SRC_DIR="$(resolve_src_dir)"
+
 compose_cmd() {
     local prof
     prof="$(read_root_env COMPOSE_PROFILES '')"
@@ -38,9 +50,9 @@ compose_cmd() {
 }
 
 sync_src_env() {
-    local app_env="${PROJ}/src/.env"
+    local app_env="${SRC_DIR}/.env"
     if [[ ! -f "${app_env}" ]]; then
-        mkdir -p "${PROJ}/src"
+        mkdir -p "${SRC_DIR}"
         touch "${app_env}"
         chmod 600 "${app_env}"
     fi
@@ -154,13 +166,36 @@ run_pip_install() {
         -e VIRTUAL_ENV=/app/.venv \
         -e PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin \
         -u "${HOST_UID}:${HOST_GID}" \
-        -v "${PROJ}/src:/app" \
+        -v "${SRC_DIR}:/app" \
         -w /app \
         "${py_img}" \
         sh -c 'unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; pip install --no-input -r /app/requirements.txt'
 }
 
 case "${HOOK}" in
+    inspect)
+        python3 - "${SRC_DIR}" <<'PY'
+import json, sys
+from pathlib import Path
+src = Path(sys.argv[1])
+notes = []
+if (src / "pyproject.toml").is_file():
+    notes.append("Found pyproject.toml.")
+if (src / "requirements.txt").is_file():
+    notes.append("Found requirements.txt.")
+if (src / "manage.py").is_file():
+    notes.append("Django project detected (manage.py); set APP_CMD in root .env if needed.")
+print(json.dumps({
+    "stack": "python",
+    "suggested_db": "mariadb",
+    "suggested_redis": False,
+    "suggested_profiles": ["worker"] if (src / "worker.py").is_file() else [],
+    "env_present": (src / ".env").is_file(),
+    "notes": notes,
+    "warnings": [],
+}))
+PY
+        ;;
     post_create)
         mkdir -p "${PROJ}/src"
         chown -R "${HOST_UID}:${HOST_GID}" "${PROJ}/src"
@@ -264,9 +299,9 @@ PY
         echo "[python] Useful hooks: dev run ${DL_PROJECT_NAME:-<name>} install | freeze | test | shell"
         ;;
     install)
-        if [[ ! -d "${PROJ}/src/.venv" ]]; then
+        if [[ ! -d "${SRC_DIR}/.venv" ]]; then
             PY_IMG="$(read_root_env PYTHON_IMAGE python:3.13.18-slim-bookworm)"
-            docker run --rm --user "${HOST_UID}:${HOST_GID}" -e HOME=/tmp -v "${PROJ}/src:/app" -w /app "${PY_IMG}" python -m venv /app/.venv
+            docker run --rm --user "${HOST_UID}:${HOST_GID}" -e HOME=/tmp -v "${SRC_DIR}:/app" -w /app "${PY_IMG}" python -m venv /app/.venv
         fi
         run_pip_install
         ;;

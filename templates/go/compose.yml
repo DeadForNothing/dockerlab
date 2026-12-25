@@ -38,7 +38,7 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:${APP_INTERNAL_PORT:-8080}"
     volumes:
-      - ./src:/app
+      - ${SOURCE_DIR:-./src}:/app
       - go_mod_cache:/go-cache/pkg/mod
       - go_build_cache:/go-cache/build
     networks:
@@ -80,7 +80,7 @@ services:
           exec sleep infinity;
         fi
     volumes:
-      - ./src:/app
+      - ${SOURCE_DIR:-./src}:/app
       - go_mod_cache:/go-cache/pkg/mod
       - go_build_cache:/go-cache/build
     networks:

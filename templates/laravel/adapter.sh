@@ -24,6 +24,18 @@ read_root_env() {
     printf '%s' "${def}"
 }
 
+resolve_src_dir() {
+    local raw="${DL_SOURCE_DIR:-$(read_root_env SOURCE_DIR '')}"
+    if [[ -z "${raw}" || "${raw}" == "./src" || "${raw}" == "src" ]]; then
+        printf '%s' "${PROJ}/src"
+    elif [[ "${raw}" == /* ]]; then
+        printf '%s' "${raw}"
+    else
+        printf '%s' "${PROJ}/${raw}"
+    fi
+}
+SRC_DIR="$(resolve_src_dir)"
+
 compose_exec_php() {
     local prof
     prof="$(read_root_env COMPOSE_PROFILES nginx)"
@@ -36,10 +48,10 @@ compose_exec_php() {
 }
 
 sync_src_env() {
-    local app_env="${PROJ}/src/.env"
+    local app_env="${SRC_DIR}/.env"
     if [[ ! -f "${app_env}" ]]; then
-        if [[ -f "${PROJ}/src/.env.example" ]]; then
-            cp "${PROJ}/src/.env.example" "${app_env}"
+        if [[ -f "${SRC_DIR}/.env.example" ]]; then
+            cp "${SRC_DIR}/.env.example" "${app_env}"
         else
             return 0
         fi
@@ -137,6 +149,116 @@ PY
 }
 
 case "${HOOK}" in
+    inspect)
+        python3 - "${SRC_DIR}" <<'PY'
+import json, sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+notes, warnings, profiles = [], [], []
+req_php, req_exts = None, []
+suggested_db = "mariadb"
+suggested_redis = False
+
+comp_path = src / "composer.json"
+if comp_path.is_file():
+    try:
+        comp = json.loads(comp_path.read_text(encoding="utf-8", errors="ignore"))
+        req = comp.get("require") or {}
+        if isinstance(req.get("php"), str):
+            req_php = req["php"].strip()
+            notes.append(f"composer.json require.php: {req_php}")
+        req_exts = sorted(k[4:] for k in req if isinstance(k, str) and k.startswith("ext-"))
+        if req_exts:
+            notes.append(f"composer.json required extensions: {', '.join(req_exts)}")
+    except Exception as exc:
+        warnings.append(f"Could not parse composer.json: {exc}")
+
+pkg_path = src / "package.json"
+if pkg_path.is_file():
+    try:
+        pkg = json.loads(pkg_path.read_text(encoding="utf-8", errors="ignore"))
+        deps = {}
+        deps.update(pkg.get("dependencies") or {})
+        deps.update(pkg.get("devDependencies") or {})
+        matched = [k for k in ("vite", "react", "@inertiajs/react", "vue", "@inertiajs/vue3", "tailwindcss") if k in deps]
+        if matched:
+            notes.append(f"Frontend deps detected in package.json: {', '.join(matched)}")
+        if "vite" in deps:
+            profiles.append("vite")
+    except Exception as exc:
+        warnings.append(f"Could not parse package.json: {exc}")
+
+# Read ONLY non-secret driver hint keys from .env (NEVER print secret values!)
+env_path = src / ".env"
+env_keys_hint = []
+if env_path.is_file():
+    kv = {}
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        kv[k.strip()] = v.strip().strip('"').strip("'").lower()
+    dbc = kv.get("DB_CONNECTION", "")
+    if dbc in ("pgsql", "postgres", "postgresql"):
+        suggested_db = "postgres"
+        env_keys_hint.append("DB_CONNECTION=pgsql")
+    elif dbc in ("mysql", "mariadb"):
+        suggested_db = "mariadb"
+        env_keys_hint.append(f"DB_CONNECTION={dbc}")
+    elif dbc == "sqlite":
+        notes.append("Source .env uses DB_CONNECTION=sqlite (DockerLab defaults to mariadb unless overridden).")
+        env_keys_hint.append("DB_CONNECTION=sqlite")
+
+    for rkey in ("CACHE_STORE", "CACHE_DRIVER", "SESSION_DRIVER", "QUEUE_CONNECTION"):
+        val = kv.get(rkey, "")
+        if "redis" in val:
+            suggested_redis = True
+            env_keys_hint.append(f"{rkey}={val}")
+    qc = kv.get("QUEUE_CONNECTION", "")
+    if qc and qc not in ("sync", "null"):
+        notes.append(f"Non-sync QUEUE_CONNECTION ({qc}) detected; consider enabling `queue` and/or `scheduler` profiles.")
+
+print(json.dumps({
+    "stack": "laravel",
+    "require_php": req_php,
+    "require_extensions": req_exts,
+    "suggested_db": suggested_db,
+    "suggested_redis": suggested_redis,
+    "suggested_profiles": sorted(set(profiles)),
+    "env_present": env_path.is_file(),
+    "env_keys_hint": env_keys_hint,
+    "notes": notes,
+    "warnings": warnings,
+}))
+PY
+        ;;
+    install_deps)
+        PHP_VER="$(read_root_env PHP_VERSION 8.4)"
+        echo "[laravel] Installing Composer dependencies in ${SRC_DIR} via dockerlab/php:${PHP_VER} ..."
+        docker run --rm \
+            --user "${HOST_UID}:${HOST_GID}" \
+            -e COMPOSER_HOME=/tmp/.composer \
+            -e HOME=/tmp \
+            -v "${SRC_DIR}:/app" \
+            -w /app \
+            --entrypoint composer \
+            "dockerlab/php:${PHP_VER}" \
+            install --no-interaction --prefer-dist
+        if [[ -f "${SRC_DIR}/package.json" ]]; then
+            NODE_IMG="$(read_root_env NODE_IMAGE node:24.24.0-alpine)"
+            echo "[laravel] Installing npm dependencies in ${SRC_DIR} via ${NODE_IMG} ..."
+            docker run --rm \
+                --user "${HOST_UID}:${HOST_GID}" \
+                -e npm_config_cache=/tmp/.npm \
+                -e HOME=/tmp \
+                -v "${SRC_DIR}:/app" \
+                -w /app \
+                "${NODE_IMG}" \
+                sh -c 'unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; npm install --no-audit --no-fund'
+        fi
+        ;;
     post_create)
         mkdir -p "${PROJ}/src"
         chown -R "${HOST_UID}:${HOST_GID}" "${PROJ}/src"
@@ -207,7 +329,7 @@ case "${HOOK}" in
             --user "${HOST_UID}:${HOST_GID}" \
             -e npm_config_cache=/tmp/.npm \
             -e HOME=/tmp \
-            -v "${PROJ}/src:/var/www/html" \
+            -v "${SRC_DIR}:/var/www/html" \
             -w /var/www/html \
             "${NODE_IMG}" npm run build
         ;;

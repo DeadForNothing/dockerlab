@@ -24,6 +24,18 @@ read_root_env() {
     printf '%s' "${def}"
 }
 
+resolve_src_dir() {
+    local raw="${DL_SOURCE_DIR:-$(read_root_env SOURCE_DIR '')}"
+    if [[ -z "${raw}" || "${raw}" == "./src" || "${raw}" == "src" ]]; then
+        printf '%s' "${PROJ}/src"
+    elif [[ "${raw}" == /* ]]; then
+        printf '%s' "${raw}"
+    else
+        printf '%s' "${PROJ}/${raw}"
+    fi
+}
+SRC_DIR="$(resolve_src_dir)"
+
 compose_cmd() {
     local prof
     prof="$(read_root_env COMPOSE_PROFILES '')"
@@ -63,9 +75,9 @@ ensure_cache_volumes() {
 }
 
 sync_src_env() {
-    local app_env="${PROJ}/src/.env"
+    local app_env="${SRC_DIR}/.env"
     if [[ ! -f "${app_env}" ]]; then
-        mkdir -p "${PROJ}/src"
+        mkdir -p "${SRC_DIR}"
         touch "${app_env}"
         chmod 600 "${app_env}"
     fi
@@ -168,6 +180,32 @@ PY
 }
 
 case "${HOOK}" in
+    inspect)
+        python3 - "${SRC_DIR}" <<'PY'
+import json, re, sys
+from pathlib import Path
+src = Path(sys.argv[1])
+notes = []
+gm = src / "go.mod"
+if gm.is_file():
+    text = gm.read_text(encoding="utf-8", errors="ignore")
+    m = re.search(r"(?m)^module\s+(\S+)", text)
+    if m:
+        notes.append(f"Go module: {m.group(1)}")
+    gv = re.search(r"(?m)^go\s+(\S+)", text)
+    if gv:
+        notes.append(f"go.mod version: {gv.group(1)}")
+print(json.dumps({
+    "stack": "go",
+    "suggested_db": "mariadb",
+    "suggested_redis": False,
+    "suggested_profiles": ["worker"] if (src / "cmd" / "worker" / "main.go").is_file() else [],
+    "env_present": (src / ".env").is_file(),
+    "notes": notes,
+    "warnings": [],
+}))
+PY
+        ;;
     post_create)
         mkdir -p "${PROJ}/src"
         chown -R "${HOST_UID}:${HOST_GID}" "${PROJ}/src"

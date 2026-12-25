@@ -19,6 +19,7 @@ from .config import (
     load_yaml,
     normalize_project_config,
     read_env_file,
+    resolve_source_dir,
     sanitize_sql_name,
     save_yaml_atomic,
     validate_project_name,
@@ -104,6 +105,7 @@ def _sync_project_env(
     db_user: str | None = None,
     db_password: str | None = None,
     extra_overrides: dict[str, str] | None = None,
+    skip_app_env_sync: bool = False,
 ) -> dict[str, str]:
     """Synchronize project .env (mode 0600) from dockerlab.yml + infrastructure/.env while preserving existing secrets."""
     env_path = project_path / ".env"
@@ -121,6 +123,15 @@ def _sync_project_env(
     values["HOST_UID"] = existing.get("HOST_UID") or str(os.getuid())
     values["HOST_GID"] = existing.get("HOST_GID") or str(os.getgid())
     values["DOCKERLAB_HOME"] = str(DOCKERLAB_ROOT)
+    # Optional custom source directory (keep unset for default ./src so existing v1/v2 projects stay untouched)
+    src_dir_cfg = (norm.get("source_dir") or "").strip()
+    if src_dir_cfg:
+        values["SOURCE_DIR"] = src_dir_cfg
+    elif "SOURCE_DIR" in existing and existing["SOURCE_DIR"]:
+        values["SOURCE_DIR"] = existing["SOURCE_DIR"]
+    else:
+        values.pop("SOURCE_DIR", None)
+    resolved_src_dir = resolve_source_dir(project_path, norm)
 
     # Official pinned webserver images (used by RO-mounted templates; harmless for legacy/none)
     allowed_ws = adapter.get("allowed_webservers") or ["none"]
@@ -279,12 +290,13 @@ def _sync_project_env(
 
     write_env_file_atomic(env_path, values, template_path=tmpl_env if tmpl_env.is_file() else None)
     # Invoke optional stack-specific sync_env hook (e.g., updating src/.env without touching core)
-    if (adapter.get("hooks") or {}).get("sync_env"):
+    if not skip_app_env_sync and (adapter.get("hooks") or {}).get("sync_env"):
         run_adapter_hook(
             adapter, "sync_env", project_path,
             extra_env={
                 "DL_PROJECT_NAME": name,
                 "DL_DB_ENGINE": db_engine,
+                "DL_SOURCE_DIR": str(resolved_src_dir),
                 "DL_HOST_UID": str(values.get("HOST_UID", os.getuid())),
                 "DL_HOST_GID": str(values.get("HOST_GID", os.getgid())),
             },
@@ -695,7 +707,7 @@ def cmd_sync(args: Any) -> int:
     return 0
 
 
-def _start_project(name: str, tools: bool = False) -> int:
+def _start_project(name: str, tools: bool = False, skip_app_env_sync: bool = False) -> int:
     entry, proj_path, adapter, norm = _require_registered(name)
     svcs = norm.get("services") or {}
     adapter_svcs = adapter.get("services") or {}
@@ -713,7 +725,7 @@ def _start_project(name: str, tools: bool = False) -> int:
     ensure_shared_cache_volumes(adapter, os.getuid(), os.getgid())
 
     ports = dict(entry.get("ports") or {})
-    env = _sync_project_env(proj_path, adapter, norm, ports)
+    env = _sync_project_env(proj_path, adapter, norm, ports, skip_app_env_sync=skip_app_env_sync)
     profile = env.get("COMPOSE_PROFILES") or None
 
     run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d"]), cwd=proj_path)
@@ -1028,6 +1040,7 @@ def cmd_status(args: Any) -> int:
         "stack": entry["stack"],
         "state": state,
         "path": str(proj_path),
+        "source_dir": str(resolve_source_dir(proj_path, norm)),
         "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
         "webserver": norm.get("webserver"),
         "db": db_label,
@@ -1068,12 +1081,15 @@ def cmd_exec(args: Any) -> int:
 
 
 def cmd_run(args: Any) -> int:
-    _, proj_path, adapter, _ = _require_registered(args.name)
+    _, proj_path, adapter, norm = _require_registered(args.name)
     hooks = adapter.get("hooks") or {}
     if args.hook not in hooks:
         avail = ", ".join(sorted(hooks)) or "(none)"
         raise ValueError(f"Unknown hook '{args.hook}' for stack '{adapter['stack']}'. Available: {avail}")
-    return run_adapter_hook(adapter, args.hook, proj_path, extra_env={"DL_PROJECT_NAME": args.name})
+    return run_adapter_hook(
+        adapter, args.hook, proj_path,
+        extra_env={"DL_PROJECT_NAME": args.name, "DL_SOURCE_DIR": str(resolve_source_dir(proj_path, norm))},
+    )
 
 
 def _load_image_php_modules(image_tag: str) -> tuple[str, set[str]]:
@@ -1364,8 +1380,8 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _read_src_git_meta(proj_path: Path) -> dict[str, str | None]:
-    src = proj_path / "src"
+def _read_src_git_meta(proj_path: Path, norm: dict[str, Any] | None = None) -> dict[str, str | None]:
+    src = resolve_source_dir(proj_path, norm)
     if not (src / ".git").exists():
         return {"git_branch": None, "git_commit": None}
     b = run_cmd(["git", "-C", str(src), "rev-parse", "--abbrev-ref", "HEAD"], capture=True, check=False)
@@ -1484,7 +1500,7 @@ def cmd_snapshot_create(args: Any) -> int:
     os.chmod(gz_path, 0o600)
     digest = _sha256_file(gz_path)
     size_bytes = gz_path.stat().st_size
-    git_meta = _read_src_git_meta(proj_path)
+    git_meta = _read_src_git_meta(proj_path, norm)
 
     meta = {
         "id": snap_id,
@@ -1703,8 +1719,8 @@ def cmd_service_remove(args: Any) -> int:
     svc = args.service.strip().lower()
     if svc not in _MANAGED_SERVICES:
         raise ValueError(f"Unsupported service '{svc}'. Manageable services: {', '.join(sorted(_MANAGED_SERVICES))}")
-    entry, proj_path, adapter, _ = _require_registered(args.name)
-    active_keys = _find_active_redis_keys(proj_path / "src" / ".env")
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    active_keys = _find_active_redis_keys(resolve_source_dir(proj_path, norm) / ".env")
     if active_keys and not args.force:
         print(
             f"[ERROR] Active Redis references detected in src/.env (keys only: {', '.join(active_keys)}).\n"
@@ -1834,7 +1850,9 @@ def cmd_web_switch(args: Any, _healthcheck_fn: Any = None) -> int:
     hints = adapter.get("web_switch_hints") or {}
     if old_ws == "apache" and target_ws == "nginx":
         if ht_rel:
-            ht_path = proj_path / ht_rel
+            src_dir = resolve_source_dir(proj_path, norm)
+            ht_sub = ht_rel[4:] if ht_rel.startswith("src/") else ht_rel
+            ht_path = src_dir / ht_sub
             rules = _count_htaccess_rules(ht_path)
             if rules > 0:
                 print(f"[WARN] Detected {rules} active rule line(s) in {ht_rel}.", file=sys.stderr)
@@ -2008,7 +2026,7 @@ def cmd_upgrade_php(args: Any, _healthcheck_fn: Any = None) -> int:
     if missing_exts:
         issues.append(f"Declared extension(s) missing in {target_image}: {', '.join(missing_exts)}")
 
-    composer_issues = check_composer_compatibility(proj_path / "src" / "composer.json", php_full, mods)
+    composer_issues = check_composer_compatibility(resolve_source_dir(proj_path, norm) / "composer.json", php_full, mods)
     issues.extend(composer_issues)
 
     force = bool(getattr(args, "force", False))

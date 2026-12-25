@@ -12,7 +12,7 @@ from typing import Any, Callable, TextIO
 from .adapters import discover_adapters
 from .config import DOCKERLAB_ROOT, REGISTRY_PATH
 
-CLI_VERSION = "2.0.0"
+CLI_VERSION = "2.1.0"
 
 # ANSI SGR codes (emitted ONLY when stdout is a TTY and NO_COLOR / --no-color are not set)
 _RESET = "\033[0m"
@@ -47,6 +47,7 @@ def format_version() -> str:
 ROOT_COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("PROJECT LIFECYCLE", [
         ("create",   "Create a new project from a stack adapter"),
+        ("adopt",    "Adopt an existing local or Git project without polluting .git"),
         ("register", "Non-destructively register an existing project directory"),
         ("start",    "Sync env, start project containers, and run healthcheck"),
         ("stop",     "Stop project containers (preserves containers and volumes)"),
@@ -98,7 +99,25 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev create laravel my-app --db postgres --extra-port vite=5174",
             "dev create node my-web --db none --dry-run",
         ],
-        "see_also": ["dev stacks", "dev guide quickstart", "dev guide db", "dev guide stacks"],
+        "see_also": ["dev adopt", "dev stacks", "dev guide quickstart", "dev guide db", "dev guide stacks"],
+    },
+    "adopt": {
+        "summary": "Adopt an existing local or Git project without polluting .git",
+        "description": (
+            "Detects stack dynamically from templates/*/adapter.json (`detect`), runs the adapter's "
+            "read-only `inspect` hook (zero secrets printed), checks PHP composer.json compatibility, "
+            "accepts an optional allowlisted YAML spec (`--spec` or embedded dockerlab.yml/.dockerlab.yml), "
+            "backs up <source>/.env (mode 0600) before first sync, supports optional `--import-db` "
+            "(.sql/.sql.gz) and `--install-deps`. Local directories attach in-place via SOURCE_DIR by default."
+        ),
+        "examples": [
+            "dev adopt ./my-laravel-app --dry-run",
+            "dev adopt ./my-laravel-app --profile vite --import-db dump.sql.gz --yes",
+            "dev adopt https://github.com/org/repo.git --branch main --yes",
+            "dev adopt ./my-wp-site --copy --yes",
+            "dev adopt ./my-app --spec adopt-spec.yml --dry-run",
+        ],
+        "see_also": ["dev guide adopt", "dev create", "dev register", "dev stacks"],
     },
     "register": {
         "summary": "Non-destructively register an existing project directory",
@@ -110,7 +129,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev register ~/Projects/wordpress/my-site",
             "dev register .",
         ],
-        "see_also": ["dev list", "dev status", "dev sync"],
+        "see_also": ["dev adopt", "dev list", "dev status", "dev sync"],
     },
     "start": {
         "summary": "Sync env, start project containers, and run healthcheck",
@@ -135,7 +154,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "examples": [
             "dev stop my-app",
         ],
-        "see_also": ["dev start", "dev archive", "dev guide lifecycle"],
+        "see_also": ["dev adopt", "dev stop", "dev archive", "dev guide lifecycle"],
     },
     "restart": {
         "summary": "Sync env and recreate/restart project containers",
@@ -160,7 +179,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev archive my-app --dump-db",
             "dev archive my-static-site",
         ],
-        "see_also": ["dev restore", "dev delete", "dev guide lifecycle"],
+        "see_also": ["dev adopt", "dev restore", "dev delete", "dev guide lifecycle"],
     },
     "restore": {
         "summary": "Restore an archived project (optional explicit DB import)",
@@ -174,7 +193,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev restore my-app --restore-db .dockerlab/archives/my-app-20261225T120000+0000.sql.gz",
             "dev restore my-app --no-start",
         ],
-        "see_also": ["dev archive", "dev status", "dev guide lifecycle"],
+        "see_also": ["dev adopt", "dev archive", "dev status", "dev guide lifecycle"],
     },
     "delete": {
         "summary": "Delete runtime or entire project (requires --confirm <name>)",
@@ -199,7 +218,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "examples": [
             "dev sync my-app",
         ],
-        "see_also": ["dev restart", "dev guide profiles", "dev guide db"],
+        "see_also": ["dev adopt", "dev restart", "dev guide profiles", "dev guide db"],
     },
     "snapshot": {
         "summary": "Create, list, restore, or delete online database snapshots",
@@ -214,7 +233,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev snapshot restore my-site 20261225T120000Z-before-upgrade --confirm my-site",
             "dev snapshot delete my-site 20261225T120000Z-before-upgrade --confirm my-site",
         ],
-        "see_also": ["dev guide snapshots", "dev archive", "dev restore"],
+        "see_also": ["dev guide snapshots", "dev adopt", "dev archive", "dev restore"],
     },
     "snapshot create": {
         "summary": "Create an online database snapshot without stopping containers",
@@ -630,6 +649,11 @@ def _guide_quickstart() -> str:
    dev stop my-api                  # fast restart later
    dev archive my-api --dump-db     # frees runtime & edge network; keeps source & volumes
    dev restore my-api               # recreates runtime from shared images
+
+5. Already have an existing non-Dockerized project (local folder or Git URL)?
+   dev adopt ./my-existing-app --dry-run
+   dev adopt ./my-existing-app --yes
+   # See `dev guide adopt` for --spec, --import-db, --copy/--move, and SOURCE_DIR details.
 """
 
 
@@ -804,8 +828,10 @@ Hard safety boundaries:
     `dl-edge-*` networks, and dangling images without deleting anything. Pass `--execute`
     only after reviewing the list.
 - Secrets:
-    Root `.env` and app `src/.env` files use mode 0600 and are gitignored.
-    Never put admin DB passwords inside project directories.
+    Root `.env` and app `src/.env` (or `<SOURCE_DIR>/.env` for adopted projects) use mode 0600 and
+    are gitignored. Never put admin DB passwords inside project directories.
+    `dev adopt` backs up `<source>/.env` (`0600`) before first sync and validates `--spec` strictly
+    with `yaml.safe_load` and a field allowlist (never executes scripts from untrusted repos).
 """
 
 
@@ -872,8 +898,58 @@ Safety guarantees:
 """
 
 
+def _guide_adopt() -> str:
+    return """# Adopting Existing Projects (`dev adopt`)
+
+Bring non-Dockerized projects (local directory or Git URL) into DockerLab without custom images
+and without polluting the project's `.git` repository.
+
+## Source Modes
+- In-place (default for local directories): links `<wrapper>/.env` via `SOURCE_DIR` and records
+  `source_dir` in `dockerlab.yml`. The original directory and `.git` stay untouched.
+- `--copy`: copies the local directory into `<wrapper>/src/` (original untouched).
+- `--move`: moves the local directory into `<wrapper>/src/` (requires confirmation or `--yes`).
+- Git URL (`https://`, `http://`, `ssh://`, `git@`, `file://`): clones safely via
+  `git clone [--branch <branch>] -- <url> <wrapper>/src`. (`--copy`/`--move` rejected for URLs.)
+
+## Data-Driven Detection & Inspection
+- `detect` rules in `templates/*/adapter.json` score candidate stacks (e.g., `laravel` outranks
+  `node` for hybrid Laravel + Inertia/React/Vite repositories).
+- Each adapter's read-only `inspect` hook returns JSON hints (`require.php`, `require.ext-*`,
+  Vite/frontend packages, `DB_CONNECTION`, Redis drivers, WordPress version) without printing
+  any secret values.
+
+## Optional Spec File (`--spec <file>` or embedded `dockerlab.yml` / `.dockerlab.yml`)
+- Parsed ONLY with `yaml.safe_load` against a strict allowlist:
+  `stack`, `name`, `runtime_version`, `webserver` (`type`, `tag`), `database` (`engine`, `version`),
+  `services.redis.enabled`, `profiles`, `ports`, `app_version`.
+- Unknown or unsafe fields (`image`, `command`, `shell`, `volumes`, traversal/metacharacters)
+  are rejected immediately (`exit=1`).
+- Precedence: CLI flags > spec file > adapter inspect suggestions > adapter defaults.
+
+## Safety, `.env` Backup, DB Import & Compatibility
+- Before first sync, `<source>/.env` is backed up to `<wrapper>/.dockerlab/adopted-env-backup-*.env`
+  with mode `0600`. App secrets (`APP_KEY`, `APP_SECRET`, custom keys) are preserved.
+  Pass `--no-env-sync` to leave `<source>/.env` untouched.
+- `--import-db <file.sql|.sql.gz>` streams a SQL dump after DB creation (shared or `local-db`).
+- `--install-deps` runs the adapter installer only when explicitly requested.
+- `SOURCE_DIR` works seamlessly with `dev snapshot` (`.git` metadata), `dev web switch`
+  (`.htaccess` checks), `dev service remove redis`, and `dev upgrade php` (`composer.json`).
+- Existing v1/v2 projects without `source_dir` continue defaulting to `./src`.
+
+## Common Examples
+  dev adopt ./my-app --dry-run                          # detect, inspect & print JSON plan
+  dev adopt ./my-app --yes                              # attach in-place via SOURCE_DIR
+  dev adopt ./my-app --profile vite --import-db d.sql.gz --yes
+  dev adopt https://github.com/org/repo.git --branch main --yes
+  dev adopt ./my-wp-site --copy --yes
+  dev adopt ./my-app --spec adopt-spec.yml --dry-run
+"""
+
+
 GENERIC_GUIDES: dict[str, tuple[str, Callable[[], str]]] = {
     "quickstart": ("First project from zero to browser", _guide_quickstart),
+    "adopt":      ("Adopt local or Git projects via SOURCE_DIR, --spec & --import-db", _guide_adopt),
     "stacks":     ("Live table of all discovered stack adapters", _guide_stacks),
     "db":         ("Selecting --db mariadb|postgres|none and dump/restore", _guide_db),
     "snapshots":  ("Online MariaDB/PostgreSQL snapshots with SHA-256 verification", _guide_snapshots),

@@ -10,9 +10,68 @@ MODE="${DL_CREATE_MODE:-fresh}"
 HOST_UID="${DL_HOST_UID:-$(id -u)}"
 HOST_GID="${DL_HOST_GID:-$(id -g)}"
 
+read_root_env() {
+    local key="$1"
+    local def="${2:-}"
+    if [[ -f "${PROJ}/.env" ]]; then
+        local val
+        val="$(grep -E "^${key}=" "${PROJ}/.env" | tail -n 1 | cut -d= -f2- || true)"
+        if [[ -n "${val}" ]]; then
+            printf '%s' "${val}"
+            return 0
+        fi
+    fi
+    printf '%s' "${def}"
+}
+
+resolve_src_dir() {
+    local raw="${DL_SOURCE_DIR:-$(read_root_env SOURCE_DIR '')}"
+    if [[ -z "${raw}" || "${raw}" == "./src" || "${raw}" == "src" ]]; then
+        printf '%s' "${PROJ}/src"
+    elif [[ "${raw}" == /* ]]; then
+        printf '%s' "${raw}"
+    else
+        printf '%s' "${PROJ}/${raw}"
+    fi
+}
+SRC_DIR="$(resolve_src_dir)"
+
 case "${HOOK}" in
+    inspect)
+        python3 - "${SRC_DIR}" <<'PY'
+import json, re, sys
+from pathlib import Path
+src = Path(sys.argv[1])
+wp_ver = None
+ver_file = src / "wp-includes" / "version.php"
+if ver_file.is_file():
+    m = re.search(r"\$wp_version\s*=\s*'([^']+)'", ver_file.read_text(encoding="utf-8", errors="ignore"))
+    if m:
+        wp_ver = m.group(1)
+has_cfg = (src / "wp-config.php").is_file()
+has_content = (src / "wp-content").is_dir()
+notes = []
+warnings = []
+if wp_ver:
+    notes.append(f"Detected WordPress version: {wp_ver}")
+if has_cfg:
+    warnings.append("wp-config.php exists inside source; verify DockerLab's external wp-config.docker.php does not conflict.")
+if has_content:
+    notes.append("Found wp-content/ directory.")
+print(json.dumps({
+    "stack": "wordpress",
+    "app_version": wp_ver,
+    "suggested_db": "mariadb",
+    "suggested_redis": (src / "wp-content" / "object-cache.php").is_file(),
+    "suggested_profiles": [],
+    "env_present": (src / ".env").is_file(),
+    "notes": notes,
+    "warnings": warnings,
+}))
+PY
+        ;;
     post_create)
-        mkdir -p "${PROJ}/src/wp-content/uploads"
+        mkdir -p "${SRC_DIR}/wp-content/uploads"
         if [[ "${MODE}" == "fresh" ]]; then
             APP_VER="${DL_APP_VERSION:-}"
             if [[ -n "${APP_VER}" ]]; then

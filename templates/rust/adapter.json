@@ -57,10 +57,16 @@
     "path": "/healthz",
     "expected_codes": [200]
   },
+  "detect": {
+    "weight": 80,
+    "all_of": ["Cargo.toml"]
+  },
   "hooks": {
     "post_create": "adapter.sh post_create",
     "sync_env": "adapter.sh sync_env",
     "post_start": "adapter.sh post_start",
+    "inspect": "adapter.sh inspect",
+    "install_deps": "adapter.sh check",
     "check": "adapter.sh check",
     "build": "adapter.sh build",
     "test": "adapter.sh test",

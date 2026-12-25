@@ -18,7 +18,7 @@ if len(sys.argv) >= 2 and sys.argv[1] == "__complete":
     from core import completion as _completion  # noqa: E402
     raise SystemExit(_completion.main_complete(sys.argv[2:]))
 
-from core import commands, completion, help_docs  # noqa: E402
+from core import adopt, commands, completion, help_docs  # noqa: E402
 
 
 class _DevHelpFormatter(argparse.RawDescriptionHelpFormatter):
@@ -107,6 +107,34 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     p_cr.add_argument("--dry-run", action="store_true", help="Validate choices and print JSON plan without touching disk or Docker")
     p_cr.set_defaults(func=commands.cmd_create)
     cmd_parsers["create"] = p_cr
+
+    # adopt (bring existing local or Git project into DockerLab without polluting .git)
+    p_ad = _make_sub(sub, "adopt", color=color)
+    p_ad.add_argument("source", help="Local directory path or Git repository URL (https://, http://, ssh://, git@, file://)")
+    p_ad.add_argument("--name", help="Project slug (default: normalized directory or repository name)")
+    p_ad.add_argument("--branch", help="Git branch to clone (Git URL sources only)")
+    p_ad.add_argument("--stack", help="Override automatic stack detection (see `dev stacks`)")
+    p_ad.add_argument("--spec", help="Path to optional allowlisted YAML spec file")
+    p_ad.add_argument("--dir", help="Custom DockerLab wrapper directory (default: adapter projects_dir/<name>)")
+    p_ad.add_argument("--copy", action="store_true", help="Copy local source into wrapper ./src/ (leaves original untouched)")
+    p_ad.add_argument("--move", action="store_true", help="Move local source into wrapper ./src/ (requires confirmation or --yes)")
+    p_ad.add_argument("--db", "--database", dest="db", help="Database engine: mariadb, postgres, or none")
+    p_ad.add_argument("--db-version", help="Pinned DB tag (equals shared version -> shared; differs -> isolated local-db)")
+    p_ad.add_argument("--web", help="Webserver type (nginx, apache, or none)")
+    p_ad.add_argument("--web-tag", help="Official pinned webserver image tag (validated against image-policy.json)")
+    p_ad.add_argument("--runtime-version", help="Override runtime version (e.g., 8.3, 8.4, 8.5)")
+    p_ad.add_argument("--port", type=int, help="Override primary localhost port")
+    p_ad.add_argument("--extra-port", action="append", help="Extra port mapping name=port (repeatable)")
+    p_ad.add_argument("--profile", action="append", help="Enable optional Compose profile (repeatable, e.g., --profile vite)")
+    p_ad.add_argument("--import-db", help="Optional .sql or .sql.gz dump to import after DB creation")
+    p_ad.add_argument("--install-deps", action="store_true", help="Run adapter dependency installer inside a temp container")
+    p_ad.add_argument("--no-env-sync", action="store_true", help="Do not modify <source>/.env")
+    p_ad.add_argument("--tools", action="store_true", help="Also start optional tools profile (phpMyAdmin)")
+    p_ad.add_argument("--no-start", action="store_true", help="Prepare wrapper and .env without starting containers")
+    p_ad.add_argument("--dry-run", action="store_true", help="Inspect and print JSON plan without writing files or cloning")
+    p_ad.add_argument("--yes", action="store_true", help="Skip interactive confirmation prompt")
+    p_ad.set_defaults(func=adopt.cmd_adopt)
+    cmd_parsers["adopt"] = p_ad
 
     # register
     p_rg = _make_sub(sub, "register", color=color)

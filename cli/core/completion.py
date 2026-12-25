@@ -18,13 +18,19 @@ _IMAGE_POLICY_PATH = _DOCKERLAB_ROOT / "infrastructure" / "image-policy.json"
 _TAGS_CACHE_DIR = Path(os.environ.get("DOCKERLAB_CACHE_DIR", str(Path.home() / ".dockerlab" / "cache" / "tags"))).expanduser()
 
 GLOBAL_FLAGS = ["-h", "--help", "-V", "--version", "--no-color"]
-REPEATABLE_FLAGS = {"--extra-port"}
+REPEATABLE_FLAGS = {"--extra-port", "--profile"}
 
 # Exact implemented flags per command/subcommand (kept strictly aligned with cli/dev).
 COMMAND_FLAGS: dict[str, list[str]] = {
     "create": [
         "--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--web-tag",
         "--db", "--database", "--db-version", "--mode", "--tools", "--no-start", "--dry-run", "-h", "--help",
+    ],
+    "adopt": [
+        "--name", "--branch", "--stack", "--spec", "--dir", "--copy", "--move",
+        "--db", "--database", "--db-version", "--web", "--web-tag", "--runtime-version",
+        "--port", "--extra-port", "--profile", "--import-db", "--install-deps",
+        "--no-env-sync", "--tools", "--no-start", "--dry-run", "--yes", "-h", "--help",
     ],
     "register": ["-h", "--help"],
     "start": ["--tools", "-h", "--help"],
@@ -545,6 +551,58 @@ def complete(words: list[str], cword: int) -> list[str]:
             return _filter_prefix(["php", "web"], cur)
         return _filter_prefix(_filter_flags(COMMAND_FLAGS["upgrade"], used), cur)
 
+    # adopt <source> [flags...]
+    if cmd == "adopt":
+        adapters = _load_adapters()
+        # Resolve --stack if already provided on the command line
+        sel_stack = ""
+        for idx, tok in enumerate(rest[:-1]):
+            if tok == "--stack" and idx + 1 < len(rest) - 1:
+                sel_stack = rest[idx + 1]
+            elif tok.startswith("--stack="):
+                sel_stack = tok.split("=", 1)[1]
+        sel_adp = adapters.get(sel_stack) if sel_stack else None
+
+        if prev == "--stack":
+            return _filter_prefix(sorted(adapters.keys()), cur)
+        if prev in ("--db", "--database"):
+            if sel_adp:
+                def_db = str(sel_adp.get("default_database") or "mariadb")
+                return _filter_prefix(sorted(str(x) for x in (sel_adp.get("allowed_databases") or [def_db])), cur)
+            return _filter_prefix(["mariadb", "none", "postgres"], cur)
+        if prev == "--web":
+            if sel_adp:
+                return _filter_prefix(sorted(str(x) for x in (sel_adp.get("allowed_webservers") or ["none"])), cur)
+            return _filter_prefix(["apache", "nginx", "none"], cur)
+        if prev == "--profile":
+            return _filter_prefix(["queue", "scheduler", "vite", "worker"], cur)
+        if prev == "--runtime-version":
+            if sel_adp:
+                vers = ((sel_adp.get("default_runtime") or {}).get("supported_versions")) or []
+                return _filter_prefix([str(v) for v in vers], cur)
+            return _filter_prefix(_load_php_versions(), cur)
+        if prev in ("--web-tag", "--db-version"):
+            target_key = ("nginx" if prev == "--web-tag" else "mariadb")
+            if sel_adp and prev == "--web-tag":
+                dw = str(sel_adp.get("default_webserver") or "")
+                if dw in ("nginx", "apache"):
+                    target_key = dw
+            elif sel_adp and prev == "--db-version":
+                dd = str(sel_adp.get("default_database") or "")
+                if dd in ("mariadb", "postgres"):
+                    target_key = dd
+            for idx, tok in enumerate(rest[:-1]):
+                if prev == "--web-tag" and tok == "--web" and idx + 1 < len(rest) - 1:
+                    target_key = rest[idx + 1]
+                elif prev == "--db-version" and tok in ("--db", "--database") and idx + 1 < len(rest) - 1:
+                    target_key = rest[idx + 1]
+            return _filter_prefix(_load_cached_tags(target_key), cur) if target_key in ("nginx", "apache", "mariadb", "postgres") else []
+        if prev in ("--spec", "--import-db", "--dir"):
+            return []
+        if cur.startswith("-") or len([t for t in rest if not t.startswith("-")]) >= 1:
+            return _filter_prefix(_filter_flags(COMMAND_FLAGS["adopt"], used), cur)
+        return []
+
     # create <stack> <name> [flags...]
     if cmd == "create":
         adapters = _load_adapters()
@@ -640,6 +698,14 @@ _dev_complete() {
     while IFS= read -r line; do
         [[ -n "${line}" ]] && results+=("${line}")
     done < <(dev __complete "${cword}" "${words[@]}" 2>/dev/null)
+    if [[ ${#results[@]} -eq 0 && "${words[1]:-}" == "adopt" ]]; then
+        local prev="${words[cword-1]:-}"
+        if [[ "${prev}" == "--dir" ]]; then
+            mapfile -t results < <(compgen -d -- "${cur}")
+        elif [[ "${prev}" == "--spec" || "${prev}" == "--import-db" || "${cword}" -eq 2 ]]; then
+            mapfile -t results < <(compgen -f -- "${cur}")
+        fi
+    fi
     COMPREPLY=("${results[@]}")
     return 0
 }
@@ -656,6 +722,13 @@ _dev_complete() {
     results=("${(@f)$(dev __complete "${cword}" "${words[@]}" 2>/dev/null)}")
     if (( ${#results[@]} > 0 )) && [[ -n "${results[1]}" ]]; then
         compadd -a results
+    elif [[ "${words[2]:-}" == "adopt" ]]; then
+        local prev="${words[CURRENT-1]:-}"
+        if [[ "${prev}" == "--dir" ]]; then
+            _files -/
+        elif [[ "${prev}" == "--spec" || "${prev}" == "--import-db" || "${CURRENT}" -eq 3 ]]; then
+            _files
+        fi
     fi
 }
 compdef _dev_complete dev

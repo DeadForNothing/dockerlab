@@ -66,9 +66,15 @@
     "path": "/healthz",
     "expected_codes": [200]
   },
+  "detect": {
+    "weight": 100,
+    "all_of": ["wp-includes/version.php"],
+    "any_of": ["wp-config.php", "wp-config-sample.php", "wp-content"]
+  },
   "hooks": {
     "post_create": "adapter.sh post_create",
     "post_start": "adapter.sh post_start",
+    "inspect": "adapter.sh inspect",
     "cron": "adapter.sh cron"
   }
 }

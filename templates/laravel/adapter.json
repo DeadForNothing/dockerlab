@@ -61,10 +61,19 @@
     "path": "/up",
     "expected_codes": [200]
   },
+  "detect": {
+    "weight": 110,
+    "all_of": ["artisan", "composer.json"],
+    "file_contains": {
+      "composer.json": ["laravel/framework"]
+    }
+  },
   "hooks": {
     "post_create": "adapter.sh post_create",
     "sync_env": "adapter.sh sync_env",
     "post_start": "adapter.sh post_start",
+    "inspect": "adapter.sh inspect",
+    "install_deps": "adapter.sh install_deps",
     "migrate": "adapter.sh migrate",
     "optimize-clear": "adapter.sh optimize-clear",
     "test": "adapter.sh test",

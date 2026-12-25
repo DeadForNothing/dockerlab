@@ -130,6 +130,20 @@ def save_yaml_atomic(path: Path, data: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def resolve_source_dir(proj_path: Path, cfg_or_norm: dict[str, Any] | None = None) -> Path:
+    """Resolve a project's source directory (backward-compatible default: `<proj_path>/src`)."""
+    raw = ""
+    if isinstance(cfg_or_norm, dict):
+        raw = str(cfg_or_norm.get("source_dir") or "").strip()
+    if not raw:
+        env = read_env_file(proj_path / ".env")
+        raw = (env.get("SOURCE_DIR") or "").strip()
+    if not raw or raw in (".src", "./src", "src"):
+        return (proj_path / "src").resolve()
+    p = Path(raw).expanduser()
+    return p.resolve() if p.is_absolute() else (proj_path / p).resolve()
+
+
 def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> dict[str, Any]:
     """Normalize both legacy v1 schema (project/php/webserver) and multi-stack schema (runtimes/ports)."""
     proj = cfg.get("project") if isinstance(cfg.get("project"), dict) else {}
@@ -197,10 +211,14 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
     raw_profiles = cfg.get("profiles")
     extra_profiles = [str(p).strip() for p in raw_profiles if str(p).strip()] if isinstance(raw_profiles, list) else []
 
+    # Optional custom source directory (empty string means default ./src for full v1/v2 compatibility)
+    source_dir = str(cfg.get("source_dir") or "").strip()
+
     return {
         "name": name,
         "stack": stack,
         "domain": domain,
+        "source_dir": source_dir,
         "runtime_name": rt_name,
         "runtime_version": str(rt_cfg.get("version") or default_rt.get("version") or ""),
         "runtime_extensions": list(rt_cfg.get("extensions") or []),

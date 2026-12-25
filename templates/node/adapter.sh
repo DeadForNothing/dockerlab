@@ -24,6 +24,18 @@ read_root_env() {
     printf '%s' "${def}"
 }
 
+resolve_src_dir() {
+    local raw="${DL_SOURCE_DIR:-$(read_root_env SOURCE_DIR '')}"
+    if [[ -z "${raw}" || "${raw}" == "./src" || "${raw}" == "src" ]]; then
+        printf '%s' "${PROJ}/src"
+    elif [[ "${raw}" == /* ]]; then
+        printf '%s' "${raw}"
+    else
+        printf '%s' "${PROJ}/${raw}"
+    fi
+}
+SRC_DIR="$(resolve_src_dir)"
+
 compose_cmd() {
     local prof
     prof="$(read_root_env COMPOSE_PROFILES '')"
@@ -38,9 +50,9 @@ compose_cmd() {
 }
 
 sync_src_env() {
-    local app_env="${PROJ}/src/.env"
+    local app_env="${SRC_DIR}/.env"
     if [[ ! -f "${app_env}" ]]; then
-        mkdir -p "${PROJ}/src"
+        mkdir -p "${SRC_DIR}"
         touch "${app_env}"
         chmod 600 "${app_env}"
     fi
@@ -150,13 +162,45 @@ run_npm_install() {
         --user "${HOST_UID}:${HOST_GID}" \
         -e HOME=/tmp \
         -e npm_config_cache=/tmp/.npm \
-        -v "${PROJ}/src:/app" \
+        -v "${SRC_DIR}:/app" \
         -w /app \
         "${node_img}" \
         sh -c 'unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; npm install --no-audit --no-fund'
 }
 
 case "${HOOK}" in
+    inspect)
+        python3 - "${SRC_DIR}" <<'PY'
+import json, sys
+from pathlib import Path
+src = Path(sys.argv[1])
+notes, warnings = [], []
+pkg_path = src / "package.json"
+if pkg_path.is_file():
+    try:
+        pkg = json.loads(pkg_path.read_text(encoding="utf-8", errors="ignore"))
+        deps = {}
+        deps.update(pkg.get("dependencies") or {})
+        deps.update(pkg.get("devDependencies") or {})
+        fw = [k for k in ("next", "nuxt", "vite", "react", "vue", "express", "fastify", "@nestjs/core") if k in deps]
+        if fw:
+            notes.append(f"Frameworks detected: {', '.join(fw)}")
+        scripts = sorted((pkg.get("scripts") or {}).keys())
+        if scripts:
+            notes.append(f"npm scripts: {', '.join(scripts[:8])}")
+    except Exception as exc:
+        warnings.append(f"Could not parse package.json: {exc}")
+print(json.dumps({
+    "stack": "node",
+    "suggested_db": "none" if not (src / ".env").is_file() else "mariadb",
+    "suggested_redis": False,
+    "suggested_profiles": ["worker"] if (src / "worker.mjs").is_file() else [],
+    "env_present": (src / ".env").is_file(),
+    "notes": notes,
+    "warnings": warnings,
+}))
+PY
+        ;;
     post_create)
         mkdir -p "${PROJ}/src"
         chown -R "${HOST_UID}:${HOST_GID}" "${PROJ}/src"

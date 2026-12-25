@@ -24,6 +24,18 @@ read_root_env() {
     printf '%s' "${def}"
 }
 
+resolve_src_dir() {
+    local raw="${DL_SOURCE_DIR:-$(read_root_env SOURCE_DIR '')}"
+    if [[ -z "${raw}" || "${raw}" == "./src" || "${raw}" == "src" ]]; then
+        printf '%s' "${PROJ}/src"
+    elif [[ "${raw}" == /* ]]; then
+        printf '%s' "${raw}"
+    else
+        printf '%s' "${PROJ}/${raw}"
+    fi
+}
+SRC_DIR="$(resolve_src_dir)"
+
 compose_cmd() {
     local prof
     prof="$(read_root_env COMPOSE_PROFILES '')"
@@ -53,9 +65,9 @@ ensure_cache_volume() {
 }
 
 sync_src_env() {
-    local app_env="${PROJ}/src/.env"
+    local app_env="${SRC_DIR}/.env"
     if [[ ! -f "${app_env}" ]]; then
-        mkdir -p "${PROJ}/src"
+        mkdir -p "${SRC_DIR}"
         touch "${app_env}"
         chmod 600 "${app_env}"
     fi
@@ -158,6 +170,32 @@ PY
 }
 
 case "${HOOK}" in
+    inspect)
+        python3 - "${SRC_DIR}" <<'PY'
+import json, re, sys
+from pathlib import Path
+src = Path(sys.argv[1])
+notes = []
+ct = src / "Cargo.toml"
+if ct.is_file():
+    text = ct.read_text(encoding="utf-8", errors="ignore")
+    m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', text)
+    if m:
+        notes.append(f"Cargo package: {m.group(1)}")
+    ed = re.search(r'(?m)^edition\s*=\s*"([^"]+)"', text)
+    if ed:
+        notes.append(f"Rust edition: {ed.group(1)}")
+print(json.dumps({
+    "stack": "rust",
+    "suggested_db": "mariadb",
+    "suggested_redis": False,
+    "suggested_profiles": [],
+    "env_present": (src / ".env").is_file(),
+    "notes": notes,
+    "warnings": [],
+}))
+PY
+        ;;
     post_create)
         mkdir -p "${PROJ}/src"
         chown -R "${HOST_UID}:${HOST_GID}" "${PROJ}/src"
@@ -268,12 +306,12 @@ RS
         compose_cmd exec -T app sh -c 'unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; cargo test'
         ;;
     clean-target)
-        local_target="${PROJ}/src/target"
+        local_target="${SRC_DIR}/target"
         if [[ -d "${local_target}" ]]; then
-            # Extra safety guard: only ever remove src/target inside this project directory.
+            # Extra safety guard: only ever remove <source_dir>/target.
             resolved="$(realpath "${local_target}")"
-            proj_resolved="$(realpath "${PROJ}")"
-            if [[ "${resolved}" == "${proj_resolved}/src/target" ]]; then
+            src_resolved="$(realpath "${SRC_DIR}")"
+            if [[ "${resolved}" == "${src_resolved}/target" ]]; then
                 size_before="$(du -sh "${resolved}" | awk '{print $1}')"
                 rm -rf "${resolved}"
                 echo "[rust] Removed ${resolved} (reclaimed ${size_before})."
@@ -282,7 +320,7 @@ RS
                 exit 1
             fi
         else
-            echo "[rust] No src/target directory found (nothing to clean)."
+            echo "[rust] No target directory found under ${SRC_DIR} (nothing to clean)."
         fi
         ;;
     shell)

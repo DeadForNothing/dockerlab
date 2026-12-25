@@ -39,7 +39,7 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8000}:8000"
     volumes:
-      - ./src:/app
+      - ${SOURCE_DIR:-./src}:/app
     networks:
       edge:
         aliases:
@@ -79,7 +79,7 @@ services:
           exec sleep infinity;
         fi
     volumes:
-      - ./src:/app
+      - ${SOURCE_DIR:-./src}:/app
     networks:
       - edge
       - dockerlab-services

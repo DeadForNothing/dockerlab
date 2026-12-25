@@ -283,7 +283,7 @@ def dump_database_gz(
     os.replace(tmp, out_path)
 
 
-def restore_database_gz(
+def restore_database_file(
     db_name: str,
     dump_path: Path,
     *,
@@ -294,6 +294,7 @@ def restore_database_gz(
     db_password: str | None = None,
     db_root_password: str | None = None,
 ) -> None:
+    """Stream either a plain `.sql` or gzipped `.sql.gz` dump into MariaDB/PostgreSQL (no password leaked)."""
     validate_sql_identifier(db_name, "database")
     if not dump_path.is_file():
         raise FileNotFoundError(f"Dump file not found: {dump_path}")
@@ -326,8 +327,9 @@ def restore_database_gz(
 
     proc = subprocess.Popen(restore_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
-    with gzip.open(dump_path, "rb") as gz_fh:
-        for chunk in iter(lambda: gz_fh.read(65536), b""):
+    opener = gzip.open(dump_path, "rb") if dump_path.name.endswith(".gz") else dump_path.open("rb")
+    with opener as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
             proc.stdin.write(chunk)
     proc.stdin.close()
     assert proc.stderr is not None
@@ -335,6 +337,24 @@ def restore_database_gz(
     proc.wait()
     if proc.returncode != 0:
         raise RuntimeError(f"{label} failed ({proc.returncode}): {stderr.decode(errors='replace').strip()}")
+
+
+def restore_database_gz(
+    db_name: str,
+    dump_path: Path,
+    *,
+    db_engine: str = "mariadb",
+    db_mode: str = "shared",
+    container_name: str | None = None,
+    db_user: str | None = None,
+    db_password: str | None = None,
+    db_root_password: str | None = None,
+) -> None:
+    restore_database_file(
+        db_name, dump_path,
+        db_engine=db_engine, db_mode=db_mode, container_name=container_name,
+        db_user=db_user, db_password=db_password, db_root_password=db_root_password,
+    )
 
 
 def compose_file_args(project_path: Path) -> list[str]:
