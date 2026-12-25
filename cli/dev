@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""DockerLab multi-stack `dev` CLI entry point."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+# Resolve symlink target so ~/.local/bin/dev finds ~/DockerLab/cli/core cleanly
+CLI_DIR = Path(__file__).resolve().parent
+if str(CLI_DIR) not in sys.path:
+    sys.path.insert(0, str(CLI_DIR))
+
+from core import commands  # noqa: E402
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="dev", description="DockerLab multi-stack local development CLI (MVP v1)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    # infra
+    p_inf = sub.add_parser("infra", help="Manage shared DockerLab infrastructure (MariaDB, Redis, phpMyAdmin)")
+    p_inf.add_argument("action", choices=["up", "down", "status"])
+    p_inf.add_argument("--tools", action="store_true", help="Include optional tools profile (phpMyAdmin)")
+    p_inf.set_defaults(func=commands.cmd_infra)
+
+    # stacks
+    p_st = sub.add_parser("stacks", help="List available stack adapters from templates/")
+    p_st.set_defaults(func=commands.cmd_stacks)
+
+    # create
+    p_cr = sub.add_parser("create", help="Create a new project from a stack adapter")
+    p_cr.add_argument("stack")
+    p_cr.add_argument("name")
+    p_cr.add_argument("--port", type=int)
+    p_cr.add_argument("--extra-port", action="append", help="Extra port mapping name=port (repeatable)")
+    p_cr.add_argument("--dir")
+    p_cr.add_argument("--runtime-version")
+    p_cr.add_argument("--web")
+    p_cr.add_argument("--mode")
+    p_cr.add_argument("--tools", action="store_true")
+    p_cr.add_argument("--no-start", action="store_true")
+    p_cr.add_argument("--dry-run", action="store_true")
+    p_cr.set_defaults(func=commands.cmd_create)
+
+    # register
+    p_rg = sub.add_parser("register", help="Non-destructively register an existing project directory")
+    p_rg.add_argument("path")
+    p_rg.set_defaults(func=commands.cmd_register)
+
+    # start / stop / restart
+    p_sa = sub.add_parser("start", help="Sync env, start project, check extensions and health")
+    p_sa.add_argument("name")
+    p_sa.add_argument("--tools", action="store_true")
+    p_sa.set_defaults(func=commands.cmd_start)
+
+    p_so = sub.add_parser("stop", help="Stop project containers (preserving containers & volumes)")
+    p_so.add_argument("name")
+    p_so.set_defaults(func=commands.cmd_stop)
+
+    p_re = sub.add_parser("restart", help="Sync env and recreate/restart project containers")
+    p_re.add_argument("name")
+    p_re.set_defaults(func=commands.cmd_restart)
+
+    # archive / restore / delete
+    p_ar = sub.add_parser("archive", help="Archive project runtime (keeps source, config, and volumes)")
+    p_ar.add_argument("name")
+    p_ar.add_argument("--dump-db", action="store_true")
+    p_ar.set_defaults(func=commands.cmd_archive)
+
+    p_rs = sub.add_parser("restore", help="Restore an archived project")
+    p_rs.add_argument("name")
+    p_rs.add_argument("--restore-db")
+    p_rs.add_argument("--no-start", action="store_true")
+    p_rs.set_defaults(func=commands.cmd_restore)
+
+    p_dl = sub.add_parser("delete", help="Delete project runtime or entire project (requires --confirm <name>)")
+    p_dl.add_argument("name")
+    p_dl.add_argument("--runtime-only", action="store_true")
+    p_dl.add_argument("--purge-all", action="store_true")
+    p_dl.add_argument("--confirm")
+    p_dl.set_defaults(func=commands.cmd_delete)
+
+    # sync
+    p_sy = sub.add_parser("sync", help="Sync .env from dockerlab.yml preserving existing secrets")
+    p_sy.add_argument("name")
+    p_sy.set_defaults(func=commands.cmd_sync)
+
+    # list / status
+    p_li = sub.add_parser("list", help="List registered projects")
+    p_li.add_argument("--state")
+    p_li.add_argument("--stack")
+    p_li.set_defaults(func=commands.cmd_list)
+
+    p_ss = sub.add_parser("status", help="Show detailed status for a project (or list all)")
+    p_ss.add_argument("name", nargs="?")
+    p_ss.set_defaults(func=commands.cmd_status)
+
+    # logs / exec / run
+    p_lg = sub.add_parser("logs", help="View project container logs")
+    p_lg.add_argument("name")
+    p_lg.add_argument("service", nargs="?")
+    p_lg.add_argument("--tail", type=int, default=50)
+    p_lg.set_defaults(func=commands.cmd_logs)
+
+    p_ex = sub.add_parser("exec", help="Execute a command inside a project service container")
+    p_ex.add_argument("name")
+    p_ex.add_argument("service")
+    p_ex.add_argument("cmd", nargs=argparse.REMAINDER)
+    p_ex.set_defaults(func=commands.cmd_exec)
+
+    p_rn = sub.add_parser("run", help="Run an adapter-defined hook for a project (e.g., cron)")
+    p_rn.add_argument("name")
+    p_rn.add_argument("hook")
+    p_rn.set_defaults(func=commands.cmd_run)
+
+    # cleanup
+    p_cl = sub.add_parser("cleanup", help="Safe cleanup of ephemeral DockerLab resources (dry-run by default)")
+    grp = p_cl.add_mutually_exclusive_group()
+    grp.add_argument("--dry-run", action="store_true", default=True)
+    grp.add_argument("--execute", action="store_true")
+    p_cl.add_argument("--containers", action="store_true")
+    p_cl.add_argument("--networks", action="store_true")
+    p_cl.add_argument("--dangling-images", action="store_true")
+    p_cl.set_defaults(func=commands.cmd_cleanup)
+
+    return p
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        return int(args.func(args) or 0)
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

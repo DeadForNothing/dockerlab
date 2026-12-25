@@ -73,6 +73,9 @@ docker compose down           # توقف امن (بدون -v)
 - [خلاصه فنی و نتایج تست اولیه (انگلیسی)](./php-feature-system.md)
 - [گزارش ممیزی و فهرست‌برداری کامل Imageهای PHP](./php/php-image-inventory-audit.md)
 
+### ابزار خط فرمان چنداستکه (`dev` CLI — MVP v1)
+- [راهنمای کامل `dev` CLI و ساخت Adapter جدید (`laravel`, `inertia-react`, `python`)](./cli/README.md)
+
 ### قالب‌های پروژه
 - [قالب ماژولار WordPress (`templates/wordpress/`) — تست‌شده با WP 7.2 و WooCommerce 11.4.1](../templates/wordpress/README.md)
 

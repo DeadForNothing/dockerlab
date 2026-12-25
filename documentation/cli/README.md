@@ -1,0 +1,80 @@
+# راهنمای `dev` CLI چنداستکه در DockerLab (MVP v1)
+
+ابزار `dev` (`~/DockerLab/cli/dev`، لینک‌شده در `~/.local/bin/dev`) یک CLI ماژولار و **مستقل از استک** برای مدیریت چرخه حیات پروژه‌ها در DockerLab است. هسته CLI هیچ نام استکی را Hardcode نمی‌کند و همه استک‌ها از طریق **Adapter Manifest** (`templates/<stack>/adapter.json`) کشف می‌شوند.
+
+> در نسخه فعلی، **`wordpress`** اولین Adapter فعال است. افزودن استک‌های آینده (`laravel`, `inertia-react`, `python`, `custom`) نیازی به تغییر کد هسته ندارد.
+
+---
+
+## ۱. دستورات اصلی
+
+```bash
+# مدیریت سرویس‌های مشترک (هرگز -v اجرا نمی‌کند)
+dev infra up [--tools]
+dev infra status
+dev infra down
+
+# فهرست Adapterهای موجود
+dev stacks
+
+# ساخت پروژه جدید (تخصیص خودکار پورت آزاد، ساخت DB/User مجزا، تولید .env امن 0600 و Saltها)
+dev create <stack> <name> [--port <p>] [--extra-port name=port] [--dir <path>] \
+           [--runtime-version <v>] [--web <type>] [--mode fresh|empty] \
+           [--tools] [--no-start] [--dry-run]
+
+# ثبت غیرتخریبی پروژه‌ای که قبلاً دستی ساخته شده (بدون دست‌زدن به فایل‌ها)
+dev register <path>
+
+# چرخه روزمره
+dev list [--state running|stopped|archived|configured] [--stack <st>]
+dev status [name]
+dev start <name> [--tools]
+dev stop <name>          # حفظ کانتینرها و Volumeها برای start سریع
+dev restart <name>       # sync + recreate
+dev sync <name>          # بازسازی .env از dockerlab.yml با حفظ رمزها و Saltهای موجود
+
+# بایگانی و بازیابی پروژه‌ها (بدون انفجار Image)
+dev archive <name> [--dump-db]              # خروجی *.sql.gz با مجوز 0600 + archive-meta.json
+dev restore <name> [--restore-db <file>] [--no-start]
+
+# حذف صریح (نیازمند تأیید دقیق نام پروژه)
+dev delete <name> --runtime-only --confirm <name>
+dev delete <name> --purge-all --confirm <name>
+
+# ابزارهای روزمره و پاک‌سازی امن
+dev logs <name> [service] [--tail 50]
+dev exec <name> <service> -- <cmd...>
+dev run <name> <hook>    # مثلاً در WordPress: dev run lycanstore cron
+dev cleanup --dry-run    # پیش‌فرض همیشه dry-run
+dev cleanup --execute [--containers] [--networks] [--dangling-images]
+```
+
+---
+
+## ۲. کار با پروژه‌های بایگانی‌شده
+
+وقتی روی یک پروژه کار نمی‌کنید:
+1. `dev archive <name> --dump-db` کانتینرهای موقت و شبکه `dl-edge-<name>` خالی را حذف می‌کند، یک Dump فشرده (`0600`) در `.dockerlab/archives/` و فایل `.dockerlab/archive-meta.json` می‌سازد؛ **سورس، `dockerlab.yml` و Volumeهای دیتابیس کاملاً حفظ می‌شوند**.
+2. ماه‌ها بعد با `dev restore <name>` محیط دقیقاً از روی Imageهای مشترک بازسازی می‌شود و تطابق Extensionهای `dockerlab.yml` با خروجی واقعی Runtime (مثل `php -m`) چک و در صورت کمبود هشدار داده می‌شود.
+3. Import دیتابیس از Dump **هرگز خودکار نیست** و فقط با فلگ صریح `--restore-db <file>` انجام می‌شود.
+
+---
+
+## ۳. راهنمای افزودن Adapter جدید (`laravel`، `inertia-react`، `python`، `custom`)
+
+برای اضافه کردن هر استک جدید **هیچ تغییری در `~/DockerLab/cli/` لازم نیست**؛ کافی است یک پوشه در `~/DockerLab/templates/<stack>/` بسازید:
+
+1. **`adapter.json`** — مشخصات استک:
+   - `stack`: نام یکتا (مثلاً `"laravel"`, `"inertia-react"`, `"python"`)
+   - `projects_dir`: مسیر پیش‌فرض (مثلاً `"~/Projects/laravel"`)
+   - `default_runtime`: شامل `name` (`php`/`python`/`node`)، `version`، `supported_versions`، `service` و `extensions_check_cmd`
+   - `allowed_webservers` / `default_webserver`: آرایه‌ای از `nginx`، `apache` یا `none`
+   - `ports`: لیست پورت‌های اصلی و فرعی (مثلاً `app` و `vite` / `api`)
+   - `services`: فعال بودن پیش‌فرض `mariadb` و `redis`
+   - `secrets`: کلیدهای محرمانه‌ای که باید به‌صورت امن (`#`, `$`, نقل‌قول و فاصله ممنوع) تولید و در `sync` حفظ شوند
+   - `hooks`: نام Hookها و دستور اجرای اسکریپت (مثلاً `post_create`, `post_start`, `cron`, `artisan`, `vite`, `pytest`)
+2. **`compose.yml`، `dockerlab.yml`، `.env.example`** — قالب واقعی پروژه.
+3. **`adapter.sh` (اختیاری، `chmod +x`)** — منطق اختصاصی همان استک که با متغیرهای `DL_STACK`، `DL_PROJECT_PATH`، `DL_PROJECT_NAME`، `DL_CREATE_MODE`، `DL_HOST_UID` و `DL_HOST_GID` صدا زده می‌شود.
+
+> **رجیستری مرکزی:** تمام پروژه‌ها در `~/.dockerlab/projects.json` (بیرون از Git، نوشتن اتمی با قفل) ثبت می‌شوند تا تداخل پورت در **همه استک‌ها** تشخیص داده شود.
+> **دورزدن Proxy روی localhost:** تمام Healthcheckهای داخلی روی `127.0.0.1` بدون عبور از `HTTP_PROXY`/`HTTPS_PROXY` اجرا می‌شوند.

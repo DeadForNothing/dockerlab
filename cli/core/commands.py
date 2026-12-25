@@ -1,0 +1,751 @@
+"""All MVP v1 commands for DockerLab multi-stack `dev` CLI (zero stack-specific branches)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+from .adapters import discover_adapters, get_adapter, run_adapter_hook
+from .config import (
+    INFRA_ENV,
+    generate_secret,
+    load_yaml,
+    normalize_project_config,
+    read_env_file,
+    sanitize_sql_name,
+    save_yaml_atomic,
+    validate_project_name,
+    write_env_file_atomic,
+)
+from .docker_ops import (
+    check_runtime_extensions,
+    create_project_db,
+    dump_database_gz,
+    ensure_infra_up,
+    infra_down_safe,
+    infra_status,
+    inspect_compose_containers,
+    list_cleanup_candidates,
+    project_compose_cmd,
+    restore_database_gz,
+    run_cmd,
+    wait_for_http,
+)
+from .registry import (
+    allocate_free_port,
+    check_port_available,
+    get_project,
+    load_registry,
+    remove_project,
+    upsert_project,
+    utc_now,
+)
+
+
+def _require_registered(name: str) -> tuple[dict[str, Any], Path, dict[str, Any], dict[str, Any]]:
+    entry = get_project(name)
+    if not entry:
+        raise ValueError(f"Project '{name}' is not registered. Use `dev list` or `dev register <path>`.")
+    proj_path = Path(entry["path"])
+    if not proj_path.is_dir():
+        raise FileNotFoundError(f"Project directory missing: {proj_path}")
+    adapter = get_adapter(entry["stack"])
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    raw_cfg = load_yaml(cfg_path) if cfg_path.is_file() else {}
+    norm = normalize_project_config(raw_cfg, adapter)
+    return entry, proj_path, adapter, norm
+
+
+def _sync_project_env(
+    project_path: Path,
+    adapter: dict[str, Any],
+    norm: dict[str, Any],
+    ports: dict[str, int],
+    *,
+    db_name: str | None = None,
+    db_user: str | None = None,
+    db_password: str | None = None,
+    extra_overrides: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Synchronize project .env (mode 0600) from dockerlab.yml + infrastructure/.env while preserving existing secrets."""
+    env_path = project_path / ".env"
+    tmpl_env = project_path / adapter.get("env_example", ".env.example")
+    if not tmpl_env.is_file():
+        tmpl_env = Path(adapter["_dir"]) / adapter.get("env_example", ".env.example")
+
+    existing = read_env_file(env_path)
+    infra_env = read_env_file(INFRA_ENV)
+
+    values = dict(existing)
+    name = norm["name"]
+    values["PROJECT_NAME"] = name
+    values.setdefault("COMPOSE_PROJECT_NAME", f"dl-{name}")
+    values["HOST_UID"] = existing.get("HOST_UID") or str(os.getuid())
+    values["HOST_GID"] = existing.get("HOST_GID") or str(os.getgid())
+
+    # Runtime version & xdebug
+    rt_name = norm.get("runtime_name")
+    if rt_name and norm.get("runtime_version"):
+        env_key = (adapter.get("default_runtime") or {}).get("version_env_key") or f"{rt_name.upper()}_VERSION"
+        values[env_key] = str(norm["runtime_version"])
+    if (adapter.get("default_runtime") or {}).get("supports_xdebug"):
+        values["XDEBUG_MODE"] = existing.get("XDEBUG_MODE") or ("develop" if norm.get("xdebug") else "off")
+
+    # Webserver profile
+    ws = norm.get("webserver", "none")
+    if ws and ws != "none":
+        values["COMPOSE_PROFILES"] = ws
+    elif "COMPOSE_PROFILES" in values:
+        values["COMPOSE_PROFILES"] = ""
+
+    # Ports (primary + extras)
+    port_defs = adapter.get("ports") or []
+    primary_port: int | None = None
+    for pdef in port_defs:
+        pname = pdef["name"]
+        env_key = pdef["env_key"]
+        if pname in ports:
+            values[env_key] = str(ports[pname])
+        elif existing.get(env_key, "").isdigit():
+            ports[pname] = int(existing[env_key])
+        if pdef.get("primary"):
+            primary_port = ports.get(pname)
+    for pname, pval in ports.items():
+        if not any(pd["name"] == pname for pd in port_defs):
+            values[f"{pname.upper()}_PORT"] = str(pval)
+
+    # URL env keys derived from primary port
+    if primary_port:
+        base_url = f"http://127.0.0.1:{primary_port}"
+        for ukey in adapter.get("url_env_keys") or []:
+            if not values.get(ukey) or values[ukey].startswith("http://127.0.0.1:"):
+                values[ukey] = base_url
+
+    # Shared services (generic)
+    svcs = norm.get("services") or {}
+    adapter_svcs = adapter.get("services") or {}
+    if svcs.get("mariadb", {}).get("enabled", adapter_svcs.get("mariadb", {}).get("enabled_default", False)):
+        values.setdefault("DB_HOST", "mariadb")
+        values.setdefault("DB_PORT", "3306")
+        if db_name:
+            values["DB_NAME"] = db_name
+        else:
+            values.setdefault("DB_NAME", sanitize_sql_name(name, "_db"))
+        if db_user:
+            values["DB_USER"] = db_user
+        else:
+            values.setdefault("DB_USER", sanitize_sql_name(name, "_user"))
+        if db_password:
+            values["DB_PASSWORD"] = db_password
+        elif not values.get("DB_PASSWORD") or "REPLACE_" in values.get("DB_PASSWORD", ""):
+            values["DB_PASSWORD"] = generate_secret(28)
+
+    if svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False)):
+        values.setdefault("REDIS_HOST", "redis")
+        values.setdefault("REDIS_PORT", "6379")
+        r_meta = adapter_svcs.get("redis") or {}
+        if infra_env.get("REDIS_PASSWORD"):
+            values["REDIS_PASSWORD"] = infra_env["REDIS_PASSWORD"]
+        prefix_env = r_meta.get("prefix_env")
+        if prefix_env and not values.get(prefix_env):
+            values[prefix_env] = f"{name}:"
+        db_idx_env = r_meta.get("db_index_env")
+        if db_idx_env and not values.get(db_idx_env):
+            values[db_idx_env] = str(svcs.get("redis", {}).get("db_index", 0))
+
+    # Adapter-declared secrets: generate ONLY if missing/empty/placeholder (preserve existing!)
+    for skey in adapter.get("secrets") or []:
+        cur = values.get(skey, "")
+        if not cur or "REPLACE_" in cur:
+            values[skey] = generate_secret(48)
+
+    if extra_overrides:
+        values.update(extra_overrides)
+
+    write_env_file_atomic(env_path, values, template_path=tmpl_env if tmpl_env.is_file() else None)
+    return values
+
+
+def _copy_template(adapter: dict[str, Any], dest: Path) -> None:
+    src = Path(adapter["_dir"])
+    skip = {"adapter.json", "adapter.sh"}
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        if item.name in skip:
+            continue
+        target = dest / item.name
+        if item.is_dir():
+            shutil.copytree(item, target)
+        else:
+            shutil.copy2(item, target)
+
+
+def _update_yaml_metadata(
+    cfg_path: Path,
+    name: str,
+    stack: str,
+    runtime_name: str | None,
+    runtime_version: str | None,
+    webserver: str | None,
+    ports: dict[str, int],
+) -> None:
+    data = load_yaml(cfg_path) if cfg_path.is_file() else {"schema_version": 1}
+    if isinstance(data.get("project"), dict):
+        data["project"]["name"] = name
+        data["project"]["type"] = stack
+        data["project"]["domain"] = f"{name}.local"
+    else:
+        data["name"] = name
+        data["stack"] = stack
+    if runtime_name and runtime_version:
+        if isinstance(data.get(runtime_name), dict):
+            data[runtime_name]["version"] = str(runtime_version)
+        else:
+            data.setdefault("runtimes", {})
+            if isinstance(data["runtimes"].get(runtime_name), dict):
+                data["runtimes"][runtime_name]["version"] = str(runtime_version)
+            else:
+                data["runtimes"][runtime_name] = {"version": str(runtime_version)}
+    if webserver is not None:
+        if isinstance(data.get("webserver"), dict):
+            data["webserver"]["type"] = webserver
+        else:
+            data["webserver"] = webserver
+    if ports and (isinstance(data.get("ports"), dict) or not isinstance(data.get("project"), dict)):
+        data["ports"] = dict(ports)
+    save_yaml_atomic(cfg_path, data)
+
+
+def _detect_live_state(entry: dict[str, Any], proj_path: Path) -> str:
+    if entry.get("state") == "archived":
+        return "archived"
+    if not (proj_path / "compose.yml").is_file() or not (proj_path / ".env").is_file():
+        return entry.get("state", "configured")
+    env = read_env_file(proj_path / ".env")
+    profile = env.get("COMPOSE_PROFILES") or None
+    rows = inspect_compose_containers(proj_path, profile)
+    if not rows:
+        return "configured" if entry.get("state") != "archived" else "archived"
+    states = {str(r.get("State", "")).lower() for r in rows}
+    if "running" in states:
+        return "running"
+    if states & {"exited", "created", "paused"}:
+        return "stopped"
+    return entry.get("state", "configured")
+
+
+# ---------------- Commands ----------------
+
+def cmd_infra(args: Any) -> int:
+    action = args.action
+    if action == "status":
+        st = infra_status()
+        for cname, info in st.items():
+            print(f"{cname:24s} status={info['status']:10s} health={info['health']}")
+        return 0
+    if action == "up":
+        st = ensure_infra_up(tools=args.tools)
+        for cname, info in st.items():
+            print(f"{cname:24s} status={info['status']:10s} health={info['health']}")
+        return 0
+    if action == "down":
+        infra_down_safe()
+        print("[OK] Shared infrastructure stopped safely (volumes and dockerlab-services preserved).")
+        return 0
+    raise ValueError(f"Unknown infra action: {action}")
+
+
+def cmd_stacks(args: Any) -> int:
+    adapters = discover_adapters()
+    if not adapters:
+        print("No adapters found.")
+        return 0
+    print(f"{'STACK':16s} {'RUNTIME':14s} {'WEBSERVERS':18s} {'PORTS':22s} DESCRIPTION")
+    for stack, meta in adapters.items():
+        rt = meta.get("default_runtime") or {}
+        rt_s = f"{rt.get('name', 'none')}:{rt.get('version', '-')}"
+        ws_s = ",".join(meta.get("allowed_webservers") or ["none"])
+        ports_s = ",".join(f"{p['name']}:{p['default']}" for p in (meta.get("ports") or [])) or "-"
+        print(f"{stack:16s} {rt_s:14s} {ws_s:18s} {ports_s:22s} {meta.get('description', '')}")
+    return 0
+
+
+def _parse_extra_ports(items: list[str] | None) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for item in items or []:
+        if "=" not in item:
+            raise ValueError(f"Invalid --extra-port '{item}'. Expected format: name=port")
+        k, v = item.split("=", 1)
+        k = k.strip()
+        if not k or not v.strip().isdigit():
+            raise ValueError(f"Invalid --extra-port '{item}'. Expected format: name=port")
+        out[k] = int(v.strip())
+    return out
+
+
+def cmd_create(args: Any) -> int:
+    validate_project_name(args.name)
+    adapter = get_adapter(args.stack)
+    if get_project(args.name):
+        raise ValueError(f"Project '{args.name}' already exists in registry.")
+
+    base_dir = Path(adapter.get("projects_dir", f"~/Projects/{args.stack}")).expanduser()
+    proj_path = Path(args.dir).expanduser().resolve() if args.dir else (base_dir / args.name)
+    if proj_path.exists() and any(proj_path.iterdir()):
+        raise ValueError(f"Destination directory already exists and is not empty: {proj_path}")
+
+    # Validate runtime version & webserver against adapter manifest
+    default_rt = adapter.get("default_runtime") or {}
+    rt_name = default_rt.get("name")
+    rt_ver = args.runtime_version or default_rt.get("version")
+    supported_vers = default_rt.get("supported_versions") or []
+    if rt_ver and supported_vers and rt_ver not in supported_vers:
+        raise ValueError(f"Unsupported {rt_name} version '{rt_ver}' for stack '{args.stack}'. Supported: {', '.join(supported_vers)}")
+
+    allowed_ws = adapter.get("allowed_webservers") or ["none"]
+    ws = args.web or adapter.get("default_webserver", "none")
+    if ws not in allowed_ws:
+        raise ValueError(f"Unsupported webserver '{ws}' for stack '{args.stack}'. Allowed: {', '.join(allowed_ws)}")
+
+    modes = adapter.get("modes") or ["empty"]
+    mode = args.mode or adapter.get("default_mode", modes[0])
+    if mode not in modes:
+        raise ValueError(f"Unsupported mode '{mode}' for stack '{args.stack}'. Allowed: {', '.join(modes)}")
+
+    # Allocate primary + extra ports cleanly (avoid registry & host conflicts)
+    ports: dict[str, int] = {}
+    chosen: set[int] = set()
+    extra_requested = _parse_extra_ports(args.extra_port)
+    for pdef in adapter.get("ports") or []:
+        pname = pdef["name"]
+        if pdef.get("primary") and args.port:
+            ok, reason = check_port_available(args.port)
+            if not ok:
+                raise ValueError(f"Requested port {args.port} unavailable: {reason}")
+            ports[pname] = args.port
+        elif pname in extra_requested:
+            ok, reason = check_port_available(extra_requested[pname])
+            if not ok:
+                raise ValueError(f"Requested port {extra_requested[pname]} unavailable: {reason}")
+            ports[pname] = extra_requested[pname]
+        else:
+            ports[pname] = allocate_free_port(int(pdef["default"]), already_chosen=chosen)
+        chosen.add(ports[pname])
+    for pname, pval in extra_requested.items():
+        if pname not in ports:
+            ok, reason = check_port_available(pval)
+            if not ok or pval in chosen:
+                raise ValueError(f"Requested extra port {pname}={pval} unavailable: {reason}")
+            ports[pname] = pval
+            chosen.add(pval)
+
+    if args.dry_run:
+        print(json.dumps({
+            "dry_run": True,
+            "name": args.name,
+            "stack": args.stack,
+            "path": str(proj_path),
+            "runtime": f"{rt_name}:{rt_ver}" if rt_name else "none",
+            "webserver": ws,
+            "mode": mode,
+            "ports": ports,
+        }, indent=2))
+        return 0
+
+    # Copy template and write metadata
+    _copy_template(adapter, proj_path)
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    _update_yaml_metadata(cfg_path, args.name, args.stack, rt_name, rt_ver, ws, ports)
+    norm = normalize_project_config(load_yaml(cfg_path), adapter)
+
+    # Ensure shared infra up if adapter requires shared mariadb/redis
+    svcs = norm.get("services") or {}
+    adapter_svcs = adapter.get("services") or {}
+    needs_mdb = svcs.get("mariadb", {}).get("enabled", adapter_svcs.get("mariadb", {}).get("enabled_default", False))
+    needs_redis = svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False))
+    if needs_mdb or needs_redis:
+        ensure_infra_up(tools=args.tools)
+
+    db_name = sanitize_sql_name(args.name, "_db") if needs_mdb else None
+    db_user = sanitize_sql_name(args.name, "_user") if needs_mdb else None
+    db_pass = generate_secret(28) if needs_mdb else None
+    if needs_mdb and db_name and db_user and db_pass:
+        create_project_db(db_name, db_user, db_pass)
+        print(f"[OK] Created isolated MariaDB database '{db_name}' and user '{db_user}'.")
+
+    _sync_project_env(
+        proj_path, adapter, norm, ports,
+        db_name=db_name, db_user=db_user, db_password=db_pass,
+    )
+    print(f"[OK] Wrote {proj_path / '.env'} (mode 0600, secrets redacted).")
+
+    # Run adapter post_create hook (e.g., download source for fresh mode)
+    run_adapter_hook(
+        adapter, "post_create", proj_path,
+        extra_env={
+            "DL_PROJECT_NAME": args.name,
+            "DL_CREATE_MODE": mode,
+            "DL_HOST_UID": str(os.getuid()),
+            "DL_HOST_GID": str(os.getgid()),
+        },
+    )
+
+    now = utc_now()
+    entry = {
+        "name": args.name,
+        "stack": args.stack,
+        "path": str(proj_path),
+        "ports": ports,
+        "state": "configured",
+        "created_at": now,
+        "last_started_at": None,
+        "archived_at": None,
+    }
+    upsert_project(entry)
+    print(f"[OK] Registered project '{args.name}' ({args.stack}) at {proj_path} with ports {ports}.")
+
+    if not args.no_start and (proj_path / "compose.yml").is_file():
+        return _start_project(args.name, tools=args.tools)
+    return 0
+
+
+def cmd_register(args: Any) -> int:
+    proj_path = Path(args.path).expanduser().resolve()
+    if not proj_path.is_dir():
+        raise FileNotFoundError(f"Directory not found: {proj_path}")
+    cfg_path = proj_path / "dockerlab.yml"
+    if not cfg_path.is_file():
+        raise FileNotFoundError(f"Missing dockerlab.yml in {proj_path}")
+    raw_cfg = load_yaml(cfg_path)
+    proj_meta = raw_cfg.get("project") if isinstance(raw_cfg.get("project"), dict) else {}
+    stack = raw_cfg.get("stack") or proj_meta.get("type")
+    if not stack:
+        raise ValueError(f"Cannot detect stack from {cfg_path} (missing stack / project.type).")
+    adapter = get_adapter(str(stack))
+    norm = normalize_project_config(raw_cfg, adapter)
+    name = norm["name"]
+    if not name:
+        raise ValueError(f"Cannot detect project name from {cfg_path}.")
+    validate_project_name(name)
+
+    env = read_env_file(proj_path / ".env")
+    ports: dict[str, int] = {}
+    for pdef in adapter.get("ports") or []:
+        pname = pdef["name"]
+        env_key = pdef["env_key"]
+        if env.get(env_key, "").isdigit():
+            ports[pname] = int(env[env_key])
+        elif isinstance(norm["ports"].get(pname), int):
+            ports[pname] = norm["ports"][pname]
+
+    # Do NOT touch .env or containers (purely non-destructive read-only registration!)
+    state = _detect_live_state({"state": "configured"}, proj_path)
+    existing = get_project(name)
+    now = utc_now()
+    entry = {
+        "name": name,
+        "stack": str(stack),
+        "path": str(proj_path),
+        "ports": ports,
+        "state": state,
+        "created_at": existing["created_at"] if existing else now,
+        "last_started_at": now if state == "running" else (existing.get("last_started_at") if existing else None),
+        "archived_at": None,
+    }
+    upsert_project(entry)
+    print(f"[OK] Registered '{name}' (stack={stack}, state={state}, ports={ports}) without modifying project files.")
+    return 0
+
+
+def cmd_sync(args: Any) -> int:
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    ports = dict(entry.get("ports") or {})
+    _sync_project_env(proj_path, adapter, norm, ports)
+    entry["ports"] = ports
+    upsert_project(entry)
+    print(f"[OK] Synchronized {proj_path / '.env'} from dockerlab.yml (existing DB password & secrets preserved).")
+    return 0
+
+
+def _start_project(name: str, tools: bool = False) -> int:
+    entry, proj_path, adapter, norm = _require_registered(name)
+    svcs = norm.get("services") or {}
+    adapter_svcs = adapter.get("services") or {}
+    if svcs.get("mariadb", {}).get("enabled", adapter_svcs.get("mariadb", {}).get("enabled_default", False)) or \
+       svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False)):
+        ensure_infra_up(tools=tools)
+
+    ports = dict(entry.get("ports") or {})
+    env = _sync_project_env(proj_path, adapter, norm, ports)
+    profile = env.get("COMPOSE_PROFILES") or None
+
+    run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d"]), cwd=proj_path)
+
+    # Check declared runtime extensions (generic!)
+    rt = adapter.get("default_runtime") or {}
+    if norm.get("runtime_extensions") and rt.get("extensions_check_cmd") and rt.get("service"):
+        missing = check_runtime_extensions(
+            proj_path, profile, rt["service"], rt["extensions_check_cmd"], norm["runtime_extensions"],
+        )
+        if missing:
+            print(f"[WARN] Missing declared extensions in '{name}': {', '.join(missing)}", file=sys.stderr)
+        else:
+            print(f"[OK] All declared runtime extensions verified ({len(norm['runtime_extensions'])}).")
+
+    # Proxy-free localhost healthcheck
+    hc = adapter.get("healthcheck") or {}
+    primary_port = next((ports[p["name"]] for p in (adapter.get("ports") or []) if p.get("primary") and p["name"] in ports), None)
+    if primary_port and hc.get("path"):
+        url = f"http://127.0.0.1:{primary_port}{hc['path']}"
+        ok, code, msg = wait_for_http(url, hc.get("expected_codes") or [200])
+        if ok:
+            print(f"[OK] Healthcheck passed: http://127.0.0.1:{primary_port}/ (probe {hc['path']} -> HTTP {code})")
+        else:
+            print(f"[WARN] Healthcheck did not pass yet ({url} -> code={code}, {msg})", file=sys.stderr)
+
+    entry["ports"] = ports
+    entry["state"] = "running"
+    entry["last_started_at"] = utc_now()
+    entry["archived_at"] = None
+    upsert_project(entry)
+
+    run_adapter_hook(adapter, "post_start", proj_path, extra_env={"DL_PROJECT_NAME": name, "DL_APP_PORT": str(primary_port or "")}, check=False)
+    return 0
+
+
+def cmd_start(args: Any) -> int:
+    return _start_project(args.name, tools=args.tools)
+
+
+def cmd_stop(args: Any) -> int:
+    entry, proj_path, _, _ = _require_registered(args.name)
+    env = read_env_file(proj_path / ".env")
+    profile = env.get("COMPOSE_PROFILES") or None
+    run_cmd(project_compose_cmd(proj_path, profile, ["stop"]), cwd=proj_path)
+    entry["state"] = "stopped"
+    upsert_project(entry)
+    print(f"[OK] Stopped '{args.name}' (containers and volumes preserved for fast start).")
+    return 0
+
+
+def cmd_restart(args: Any) -> int:
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    ports = dict(entry.get("ports") or {})
+    env = _sync_project_env(proj_path, adapter, norm, ports)
+    profile = env.get("COMPOSE_PROFILES") or None
+    run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d", "--force-recreate"]), cwd=proj_path)
+    entry["ports"] = ports
+    entry["state"] = "running"
+    entry["last_started_at"] = utc_now()
+    upsert_project(entry)
+    print(f"[OK] Restarted/recreated '{args.name}' cleanly.")
+    return 0
+
+
+def cmd_archive(args: Any) -> int:
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    env = read_env_file(proj_path / ".env")
+    profile = env.get("COMPOSE_PROFILES") or None
+    archive_dir = proj_path / ".dockerlab" / "archives"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    dump_file: str | None = None
+
+    if args.dump_db:
+        db_name = env.get("DB_NAME", "")
+        if not db_name:
+            raise ValueError(f"DB_NAME is missing in {proj_path / '.env'}; cannot dump database.")
+        ts = utc_now().replace(":", "").replace("-", "")
+        out_path = archive_dir / f"{args.name}-{ts}.sql.gz"
+        dump_database_gz(db_name, out_path)
+        dump_file = str(out_path)
+        print(f"[OK] Database dumped to {out_path} (mode 0600, {out_path.stat().st_size} bytes).")
+
+    # Remove ephemeral containers & empty edge network (NEVER pass -v!)
+    run_cmd(project_compose_cmd(proj_path, profile, ["down"]), cwd=proj_path)
+
+    meta = {
+        "name": args.name,
+        "stack": entry["stack"],
+        "archived_at": utc_now(),
+        "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
+        "webserver": norm.get("webserver"),
+        "required_extensions": norm.get("runtime_extensions", []),
+        "ports": entry.get("ports", {}),
+        "dump_file": dump_file,
+    }
+    meta_path = proj_path / ".dockerlab" / "archive-meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    entry["state"] = "archived"
+    entry["archived_at"] = meta["archived_at"]
+    upsert_project(entry)
+    print(f"[OK] Archived '{args.name}' (containers/edge network removed; source, dockerlab.yml, and volumes preserved).")
+    return 0
+
+
+def cmd_restore(args: Any) -> int:
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    env = read_env_file(proj_path / ".env")
+    ports = dict(entry.get("ports") or {})
+    # Re-check port availability on restore
+    for pname, pval in list(ports.items()):
+        ok, reason = check_port_available(pval, exclude_project=args.name)
+        if not ok:
+            raise ValueError(f"Port conflict restoring '{args.name}' ({pname}={pval}): {reason}")
+
+    if args.restore_db:
+        dump_path = Path(args.restore_db).expanduser().resolve()
+        db_name = env.get("DB_NAME", "")
+        if not db_name:
+            raise ValueError("DB_NAME missing in .env; cannot restore database.")
+        ensure_infra_up(tools=False)
+        restore_database_gz(db_name, dump_path)
+        print(f"[OK] Restored database '{db_name}' from {dump_path}.")
+
+    if args.no_start:
+        entry["state"] = "configured"
+        entry["archived_at"] = None
+        upsert_project(entry)
+        print(f"[OK] Project '{args.name}' marked restored (--no-start).")
+        return 0
+
+    return _start_project(args.name, tools=False)
+
+
+def cmd_delete(args: Any) -> int:
+    entry, proj_path, _, _ = _require_registered(args.name)
+    if args.confirm != args.name:
+        raise ValueError(f"Explicit confirmation required: pass --confirm {args.name}")
+    env = read_env_file(proj_path / ".env")
+    profile = env.get("COMPOSE_PROFILES") or None
+
+    if args.runtime_only:
+        run_cmd(project_compose_cmd(proj_path, profile, ["down"]), cwd=proj_path, check=False)
+        entry["state"] = "configured"
+        upsert_project(entry)
+        print(f"[OK] Deleted runtime containers/edge network for '{args.name}' (source, DB, and registry entry preserved).")
+        return 0
+
+    if args.purge_all:
+        run_cmd(project_compose_cmd(proj_path, profile, ["down"]), cwd=proj_path, check=False)
+        shutil.rmtree(proj_path, ignore_errors=False)
+        remove_project(args.name)
+        print(f"[OK] Removed runtime, directory ({proj_path}), and registry entry for '{args.name}'. Shared DB volumes were NOT deleted.")
+        return 0
+
+    raise ValueError("Specify either --runtime-only or --purge-all together with --confirm <name>.")
+
+
+def cmd_list(args: Any) -> int:
+    reg = load_registry()["projects"]
+    if not reg:
+        print("No registered projects.")
+        return 0
+    print(f"{'NAME':18s} {'STACK':12s} {'STATE':11s} {'PORTS':18s} PATH")
+    for name in sorted(reg):
+        entry = reg[name]
+        if args.stack and entry.get("stack") != args.stack:
+            continue
+        state = _detect_live_state(entry, Path(entry["path"]))
+        if args.state and state != args.state:
+            continue
+        ports_s = ",".join(f"{k}:{v}" for k, v in (entry.get("ports") or {}).items()) or "-"
+        print(f"{name:18s} {entry.get('stack', '?'):12s} {state:11s} {ports_s:18s} {entry['path']}")
+    return 0
+
+
+def cmd_status(args: Any) -> int:
+    if not args.name:
+        return cmd_list(type("A", (), {"state": None, "stack": None})())
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    state = _detect_live_state(entry, proj_path)
+    ports = entry.get("ports") or {}
+    env = read_env_file(proj_path / ".env")
+    profile = env.get("COMPOSE_PROFILES") or None
+    rows = inspect_compose_containers(proj_path, profile) if (proj_path / "compose.yml").is_file() else []
+    print(json.dumps({
+        "name": args.name,
+        "stack": entry["stack"],
+        "state": state,
+        "path": str(proj_path),
+        "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
+        "webserver": norm.get("webserver"),
+        "ports": ports,
+        "containers": [
+            {"name": r.get("Name"), "service": r.get("Service"), "state": r.get("State"), "status": r.get("Status")}
+            for r in rows
+        ],
+    }, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_logs(args: Any) -> int:
+    _, proj_path, _, _ = _require_registered(args.name)
+    env = read_env_file(proj_path / ".env")
+    profile = env.get("COMPOSE_PROFILES") or None
+    cmd_args = ["logs", "--tail", str(args.tail)]
+    if args.service:
+        cmd_args.append(args.service)
+    run_cmd(project_compose_cmd(proj_path, profile, cmd_args), cwd=proj_path)
+    return 0
+
+
+def cmd_exec(args: Any) -> int:
+    _, proj_path, _, _ = _require_registered(args.name)
+    env = read_env_file(proj_path / ".env")
+    profile = env.get("COMPOSE_PROFILES") or None
+    cmd = list(args.cmd)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        raise ValueError("Provide a command after `--`.")
+    run_cmd(project_compose_cmd(proj_path, profile, ["exec", "-T", args.service, *cmd]), cwd=proj_path)
+    return 0
+
+
+def cmd_run(args: Any) -> int:
+    _, proj_path, adapter, _ = _require_registered(args.name)
+    hooks = adapter.get("hooks") or {}
+    if args.hook not in hooks:
+        avail = ", ".join(sorted(hooks)) or "(none)"
+        raise ValueError(f"Unknown hook '{args.hook}' for stack '{adapter['stack']}'. Available: {avail}")
+    return run_adapter_hook(adapter, args.hook, proj_path, extra_env={"DL_PROJECT_NAME": args.name})
+
+
+def cmd_cleanup(args: Any) -> int:
+    execute = bool(args.execute)
+    want_all = not (args.containers or args.networks or args.dangling_images)
+    cands = list_cleanup_candidates()
+
+    sel_c = cands["containers"] if (want_all or args.containers) else []
+    sel_n = cands["networks"] if (want_all or args.networks) else []
+    sel_i = cands["dangling_images"] if (want_all or args.dangling_images) else []
+
+    mode = "EXECUTE" if execute else "DRY-RUN"
+    print(f"=== DockerLab Safe Cleanup ({mode}) ===")
+    print(f"Stopped ephemeral containers: {len(sel_c)}")
+    for c in sel_c:
+        print(f"  - {c['name']} ({c['id']}, {c['status']})")
+    print(f"Empty edge networks: {len(sel_n)}")
+    for n in sel_n:
+        print(f"  - {n['name']} ({n['id']})")
+    print(f"Dangling images: {len(sel_i)}")
+    for i in sel_i:
+        print(f"  - {i['id']} ({i['size']})")
+
+    if not execute:
+        print("[DRY-RUN] No resources were removed. Pass --execute to remove ONLY the items listed above.")
+        return 0
+
+    for c in sel_c:
+        run_cmd(["docker", "rm", c["id"]])
+    for n in sel_n:
+        run_cmd(["docker", "network", "rm", n["name"]])
+    for i in sel_i:
+        run_cmd(["docker", "image", "rm", i["id"]])
+    print("[OK] Safe cleanup complete (volumes, shared services, and active images were untouched).")
+    return 0

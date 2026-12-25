@@ -14,6 +14,11 @@
 *.sql
 *.sql.gz
 
+# Python bytecode & cache
+__pycache__/
+*.pyc
+*.pyo
+
 # OS metadata
 .DS_Store
 Thumbs.db

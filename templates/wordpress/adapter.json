@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "stack": "wordpress",
+  "description": "Modular WordPress (PHP-FPM + Nginx/Apache + shared MariaDB & Redis)",
+  "projects_dir": "~/Projects/wordpress",
+  "compose_file": "compose.yml",
+  "config_file": "dockerlab.yml",
+  "env_example": ".env.example",
+  "default_runtime": {
+    "name": "php",
+    "version": "8.4",
+    "version_env_key": "PHP_VERSION",
+    "supported_versions": ["8.3", "8.4", "8.5"],
+    "service": "php",
+    "supports_xdebug": true,
+    "extensions_check_cmd": "php -m"
+  },
+  "allowed_webservers": ["nginx", "apache"],
+  "default_webserver": "nginx",
+  "ports": [
+    {
+      "name": "app",
+      "env_key": "APP_PORT",
+      "default": 8081,
+      "primary": true
+    }
+  ],
+  "url_env_keys": ["WP_HOME", "WP_SITEURL"],
+  "services": {
+    "mariadb": {
+      "enabled_default": true,
+      "mode": "shared"
+    },
+    "redis": {
+      "enabled_default": true,
+      "mode": "shared",
+      "prefix_env": "REDIS_PREFIX",
+      "db_index_env": "REDIS_DATABASE"
+    }
+  },
+  "secrets": [
+    "WP_AUTH_KEY",
+    "WP_SECURE_AUTH_KEY",
+    "WP_LOGGED_IN_KEY",
+    "WP_NONCE_KEY",
+    "WP_AUTH_SALT",
+    "WP_SECURE_AUTH_SALT",
+    "WP_LOGGED_IN_SALT",
+    "WP_NONCE_SALT"
+  ],
+  "modes": ["fresh", "empty"],
+  "default_mode": "fresh",
+  "healthcheck": {
+    "path": "/healthz",
+    "expected_codes": [200]
+  },
+  "hooks": {
+    "post_create": "adapter.sh post_create",
+    "post_start": "adapter.sh post_start",
+    "cron": "adapter.sh cron"
+  }
+}
