@@ -1,4 +1,4 @@
-# DockerLab `dev` CLI Reference (`v2.1.1`)
+# DockerLab `dev` CLI Reference (`v2.2.0`)
 
 [English](#english) | [فارسی](#فارسی)
 
@@ -8,12 +8,12 @@
 
 `dev` (`cli/dev`, symlinked at `~/.local/bin/dev`) is a modular, **stack-agnostic** CLI for managing project lifecycles in DockerLab. All 6 stacks (`wordpress`, `laravel`, `python`, `node`, `go`, `rust`) are discovered dynamically from `templates/<stack>/adapter.json` with zero hardcoded stack branches in `cli/core/`.
 
-## 1. Command Reference (`v2.1.1`)
+## 1. Command Reference (`v2.2.0`)
 
 ```bash
 # Help, version, guides & fast zero-Docker tab completion
 dev -h / dev --help
-dev -V / dev --version                               # dev 2.1.1
+dev -V / dev --version                               # dev 2.2.0
 dev --no-color --help
 dev help [command] [subcommand]
 dev guide --list
@@ -103,9 +103,9 @@ Add `templates/<stack>/` with `adapter.json`, `compose.yml`, `dockerlab.yml`, `.
 
 # فارسی
 
-ابزار **`dev`** (`cli/dev`، لینک‌شده در `~/.local/bin/dev`) یک CLI ماژولار و **مستقل از استک** برای مدیریت چرخه حیات پروژه‌ها در DockerLab (`v2.1.1`) است. تمام ۶ استک (`wordpress`، `laravel`، `python`، `node`، `go`، `rust`) به‌صورت پویا از `templates/<stack>/adapter.json` کشف می‌شوند.
+ابزار **`dev`** (`cli/dev`، لینک‌شده در `~/.local/bin/dev`) یک CLI ماژولار و **مستقل از استک** برای مدیریت چرخه حیات پروژه‌ها در DockerLab (`v2.2.0`) است. تمام ۶ استک (`wordpress`، `laravel`، `python`، `node`، `go`، `rust`) به‌صورت پویا از `templates/<stack>/adapter.json` کشف می‌شوند.
 
-## ۱. خلاصه قابلیت‌های کلیدی (`v2.1.1`)
+## ۱. خلاصه قابلیت‌های کلیدی (`v2.2.0`)
 
 - **پشتیبانی از پروژه‌های موجود (`dev adopt`):** اتصال پروژه‌های محلی (پیش‌فرض درجا با `SOURCE_DIR` بدون آلوده‌کردن `.git`)، `--copy`/`--move` یا کلون امن مخزن Git در staging موقت (`~/.dockerlab/tmp/`) و انتقال به `projects_dir` استک کشف‌شده، تشخیص هوشمند استک (`detect` / `inspect` بدون نشت Secret)، fallback ایمن `.env.local`/`.env.dist` با هشدار `APP_KEY`/`CACHE_DRIVER` در Laravel، پورت‌های شرطی پروفایل و دامنه خودکار `<name>.local`، فایل شناسایی مجاز (`--spec` / `.dockerlab.yml` فقط با `yaml.safe_load` و لیست سفید)، بکاپ `0600` از `.env` اصلی، `--import-db` (`.sql`/`.sql.gz`) و `--install-deps`. راهنما: `dev guide adopt`.
 - **راهنما و تکمیل خودکار سریع:** `dev --help`، `dev help [cmd]`، `dev guide [topic]` و `dev completion {bash,zsh}` (مبتنی بر `dev __complete` بدون فراخوانی `docker`).

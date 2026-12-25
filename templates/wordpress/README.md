@@ -29,7 +29,7 @@ dev run my-site cron
 
 ## Key Architecture Notes
 - **`wp-config.php` outside web root:** `config/wp-config.docker.php` mounts to `/var/www/wp-config.php:ro`.
-- **Network isolation:** Only `php` joins `dockerlab-services`. `nginx`/`apache` (and optional `local-db`) attach only to `dl-edge-<project>`.
+- **Network isolation:** Only `php` joins `dockerlab-services`. `nginx`/`apache` (and optional `local-db`) attach only to `dlb-edge-<project>`.
 - **Host permissions:** `php` runs as `HOST_UID:HOST_GID` (`1000:1000`) with `FS_METHOD='direct'`.
 - **Tested with WooCommerce, Redis & Imagick:** Imagick supports JPEG/PNG/WebP; `redis-cache` isolates keys via `WP_REDIS_PREFIX`. Save **Settings -> Permalinks -> Save Changes** once after activating WooCommerce.
 - **OPcache:** Template sets `opcache.revalidate_freq = 0` in `config/php-override.ini` for instant dev reloads.
@@ -62,7 +62,7 @@ dev run my-site cron
 ## نکات کلیدی
 
 - **`wp-config.php` خارج از Web Root:** فایل `config/wp-config.docker.php` روی `/var/www/wp-config.php:ro` مانت می‌شود.
-- **ایزولاسیون شبکه:** فقط `php` به `dockerlab-services` متصل است؛ وب‌سرور و `local-db` فقط روی `dl-edge-<project>` قرار می‌گیرند.
+- **ایزولاسیون شبکه:** فقط `php` به `dockerlab-services` متصل است؛ وب‌سرور و `local-db` فقط روی `dlb-edge-<project>` قرار می‌گیرند.
 - **مالکیت فایل‌ها:** `php` با `HOST_UID:HOST_GID` (`1000:1000`) و `FS_METHOD='direct'` اجرا می‌شود.
 - **WooCommerce، Redis و Imagick:** پشتیبانی JPEG/PNG/WebP فعال است؛ پس از فعال‌سازی WooCommerce یک‌بار **Settings → Permalinks → Save Changes** را ذخیره کنید.
 - **OPcache توسعه:** `opcache.revalidate_freq = 0` در `config/php-override.ini` فعال است.

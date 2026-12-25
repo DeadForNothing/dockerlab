@@ -1,12 +1,12 @@
 <div dir="rtl" align="right">
 
-# DockerLab (`v2.1.1`)
+# DockerLab (`v2.2.0`)
 
 [English](./README.md#english) | **فارسی**
 
 این فایل برای حفظ سازگاری لینک‌های قبلی نگهداری می‌شود. مستند اصلی و کامل **دوزبانه (انگلیسی + فارسی)** در [README.md](./README.md) قرار دارد.
 
-## خلاصه سریع `v2.1.1`
+## خلاصه سریع `v2.2.0`
 
 - **اتصال پروژه‌های موجود (`dev adopt`):** اتصال پروژه‌های محلی درجا با `SOURCE_DIR` (بدون آلوده‌کردن `.git`)، `--copy`/`--move` یا کلون Git، همراه تشخیص هوشمند استک، بررسی `composer.json`، `--spec` امن و `--import-db` (`dev guide adopt`).
 - **۶ استک تست‌شده End-to-End:** `wordpress`، `laravel`، `python`، `node`، `go` و `rust`.
