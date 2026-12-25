@@ -20,12 +20,13 @@ dev guide --all | grep -i postgres
 dev completion bash > ~/.local/share/bash-completion/completions/dev
 dev completion zsh                # چاپ اسکریپت سازگار با Zsh/compdef
 
-# کشف تگ‌های رسمی (کش محلی ۲۴ ساعته)، سوییچ و ارتقای امن وب‌سرور (همراه Config Test Gate و Rollback)
+# کشف تگ‌های رسمی (کش محلی ۲۴ ساعته)، سوییچ وب‌سرور و ارتقای امن وب‌سرور/PHP (همراه گارد سازگاری و Rollback)
 dev images tags <service> [--refresh] [--limit N] [--json]
 dev web switch <name> <nginx|apache> [--tag <tag>]
 dev upgrade <name> web --tag <tag>
+dev upgrade <name> php --version <8.x> [--force]
 
-# مدیریت سرویس‌های مشترک (هرگز -v اجرا نمی‌کند)
+# مدیریت سرویس‌های مشترک (هرگز -v اجرا نمی‌کند) — راهنمای آپگرید: ../operations/database-upgrade-guide.md
 dev infra up [--tools] [--postgres]
 dev infra status
 dev infra down
@@ -33,10 +34,11 @@ dev infra down
 # فهرست Adapterهای موجود
 dev stacks
 
-# ساخت پروژه جدید (تخصیص خودکار پورت آزاد، انتخاب DB، تولید .env امن 0600 و کش مشترک)
+# ساخت پروژه جدید (تخصیص خودکار پورت آزاد، انتخاب DB مشترک یا local-db، تولید .env امن 0600 و کش مشترک)
 dev create <stack> <name> [--port <p>] [--extra-port name=port] [--dir <path>] \
            [--runtime-version <v>] [--app-version <ver>] [--web <type>] [--web-tag <tag>] \
-           [--db mariadb|postgres|none] [--mode fresh|empty] [--tools] [--no-start] [--dry-run]
+           [--db mariadb|postgres|none] [--db-version <tag>] [--mode fresh|empty] \
+           [--tools] [--no-start] [--dry-run]
 
 # ثبت غیرتخریبی پروژه‌ای که قبلاً دستی ساخته شده (بدون دست‌زدن به فایل‌ها)
 dev register <path>
@@ -76,8 +78,8 @@ dev php list             # جدول Imageهای مشترک dockerlab/php:* + ه�
 dev php check <name>     # تطابق Extensionهای dockerlab.yml با Image واقعی
 dev php enable <ext> <name>
 dev php disable <ext> <name>
-dev clean --dry-run      # alias کوتاه برای dev cleanup (پیش‌فرض همیشه dry-run)
-dev cleanup --execute [--containers] [--networks] [--dangling-images]
+dev clean --dry-run      # alias کوتاه برای dev cleanup (پیش‌فرض همیشه dry-run + شمارش ارجاع ایمیج)
+dev cleanup --execute [--containers] [--networks] [--dangling-images] [--unused-images]
 ```
 
 ---

@@ -100,6 +100,7 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     p_cr.add_argument("--web", help="Webserver type (e.g., nginx, apache, or none)")
     p_cr.add_argument("--web-tag", help="Official pinned webserver image tag (validated against image-policy.json)")
     p_cr.add_argument("--db", "--database", dest="db", help="Database engine: mariadb, postgres, or none (validated against adapter)")
+    p_cr.add_argument("--db-version", help="Pinned DB tag (equals shared version -> shared; differs -> isolated local-db)")
     p_cr.add_argument("--mode", help="Scaffold mode (e.g., fresh or empty; validated against adapter)")
     p_cr.add_argument("--tools", action="store_true", help="Also start optional tools profile (phpMyAdmin)")
     p_cr.add_argument("--no-start", action="store_true", help="Create and register project without starting containers")
@@ -269,14 +270,27 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     cmd_parsers["web"] = p_wb
     cmd_parsers["web switch"] = p_wb_sw
 
-    # upgrade (extensible: currently supports `web`; designed for future `php`)
+    # upgrade (supports `web --tag <tag>` and `php --version <8.x> [--force]`)
     p_up = _make_sub(sub, "upgrade", color=color)
     p_up.add_argument("name", help="Registered project name")
-    p_up.add_argument("component", choices=["web"], help="Component to upgrade (currently: web)")
-    p_up.add_argument("--tag", required=True, help="Target official pinned image tag (validated against image-policy.json)")
-    p_up.set_defaults(func=commands.cmd_upgrade_web)
+    p_up.add_argument("component", choices=["web", "php"], help="Component to upgrade (web or php)")
+    p_up.add_argument("--tag", help="Target official pinned web image tag (required for `web`; validated against image-policy.json)")
+    p_up.add_argument("--version", help="Target shared dockerlab/php version (required for `php`, e.g., 8.5)")
+    p_up.add_argument("--force", action="store_true", help="Override composer.json / extension compatibility checks for `php` upgrade")
+
+    def _dispatch_upgrade(args: Any) -> int:
+        if args.component == "web":
+            if not args.tag:
+                raise ValueError("`dev upgrade <project> web` requires --tag <tag>.")
+            return commands.cmd_upgrade_web(args)
+        if not args.version:
+            raise ValueError("`dev upgrade <project> php` requires --version <8.x>.")
+        return commands.cmd_upgrade_php(args)
+
+    p_up.set_defaults(func=_dispatch_upgrade)
     cmd_parsers["upgrade"] = p_up
     cmd_parsers["upgrade web"] = p_up
+    cmd_parsers["upgrade php"] = p_up
 
     # php runtime management (generic across PHP-based stacks)
     p_php = _make_sub(sub, "php", color=color)
@@ -313,6 +327,7 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     p_cl.add_argument("--containers", action="store_true", help="Target stopped ephemeral managed containers")
     p_cl.add_argument("--networks", action="store_true", help="Target empty dl-edge-* networks")
     p_cl.add_argument("--dangling-images", action="store_true", help="Target dangling untagged images")
+    p_cl.add_argument("--unused-images", action="store_true", help="Explicitly remove refcount=0 non-base custom images (fail-safe protected)")
     p_cl.set_defaults(func=commands.cmd_cleanup)
     cmd_parsers["cleanup"] = p_cl
     cmd_parsers["clean"] = p_cl

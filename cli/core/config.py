@@ -184,6 +184,15 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
         if not db_engine:
             db_engine = "mariadb" if (adapter.get("services") or {}).get("mariadb", {}).get("enabled_default", False) else "none"
 
+    # Database mode & version (backward compatible: absent mode ALWAYS means 'shared')
+    raw_mode = str(db_cfg.get("mode") or "").strip().lower()
+    if db_engine == "none":
+        db_mode = "none"
+        db_version = ""
+    else:
+        db_mode = raw_mode if raw_mode in {"shared", "local"} else "shared"
+        db_version = str(db_cfg.get("version") or "").strip()
+
     # Optional extra Compose profiles (stack-agnostic: e.g. vite, queue, scheduler, worker)
     raw_profiles = cfg.get("profiles")
     extra_profiles = [str(p).strip() for p in raw_profiles if str(p).strip()] if isinstance(raw_profiles, list) else []
@@ -200,6 +209,8 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
         "webserver_tag": ws_tag,
         "profiles": extra_profiles,
         "db_engine": db_engine,
+        "db_mode": db_mode,
+        "db_version": db_version,
         "services": services,
         "ports": cfg.get("ports") if isinstance(cfg.get("ports"), dict) else {},
     }

@@ -33,22 +33,38 @@ from .docker_ops import (
     ensure_infra_up,
     ensure_redis_up,
     ensure_shared_cache_volumes,
+    find_local_db_container,
     infra_down_safe,
     infra_status,
     inspect_compose_containers,
     is_legacy_baked_web_project,
     list_active_services_for_profile,
     list_cleanup_candidates,
+    list_php_compose_services,
     list_project_containers_by_label,
+    list_tagged_local_images,
+    local_db_status,
     project_compose_cmd,
     project_compose_cmd_all_profiles,
+    remove_local_db_volume_safe,
     restore_database_gz,
     run_cmd,
     run_web_config_test,
     verify_project_torn_down,
     wait_for_http,
+    wait_for_local_db_healthy,
 )
-from .image_policy import default_image_for, fetch_service_tags, validate_tag
+from .image_policy import (
+    collect_image_references,
+    db_volume_mount_path,
+    default_image_for,
+    fetch_service_tags,
+    local_db_volume_name,
+    protected_base_images,
+    shared_db_default_tag,
+    validate_tag,
+)
+from .php_compat import check_composer_compatibility
 from .registry import (
     allocate_free_port,
     check_port_available,
@@ -180,24 +196,38 @@ def _sync_project_env(
         else:
             db_engine = str(adapter.get("default_database") or "none")
     values["DB_ENGINE"] = db_engine
-    if db_engine == "postgres":
-        values["DB_HOST"] = "postgres"
-        values["DB_PORT"] = "5432"
-        if db_name:
-            values["DB_NAME"] = db_name
+    db_mode = norm.get("db_mode") or ("none" if db_engine == "none" else "shared")
+    db_version = (norm.get("db_version") or "").strip()
+    if db_engine == "none":
+        db_mode = "none"
+    values["DB_MODE"] = db_mode
+    if db_engine in ("postgres", "mariadb"):
+        is_local = db_mode == "local"
+        if is_local:
+            if not db_version:
+                raise ValueError(f"Project '{name}' has database.mode=local but no database.version set.")
+            local_img = validate_tag(db_engine, db_version)
+            local_vol = existing.get("LOCAL_DB_VOLUME") or local_db_volume_name(name)
+            mount_path = db_volume_mount_path(db_engine, db_version)
+            overlay_file = DOCKERLAB_ROOT / "infrastructure" / "db-profiles" / f"local-{db_engine}.yml"
+            values["COMPOSE_PATH_SEPARATOR"] = ":"
+            values["COMPOSE_FILE"] = f"compose.yml:{overlay_file}"
+            values["LOCAL_DB_IMAGE"] = local_img
+            values["LOCAL_DB_VOLUME"] = local_vol
+            values["LOCAL_DB_MOUNT_PATH"] = mount_path
+            values["DB_HOST"] = "db"
+            values["DB_PORT"] = "5432" if db_engine == "postgres" else "3306"
+            if db_engine == "mariadb":
+                if not values.get("DB_ROOT_PASSWORD") or "REPLACE_" in values.get("DB_ROOT_PASSWORD", ""):
+                    values["DB_ROOT_PASSWORD"] = generate_secret(32)
+            else:
+                values.pop("DB_ROOT_PASSWORD", None)
         else:
-            values.setdefault("DB_NAME", sanitize_sql_name(name, "_db"))
-        if db_user:
-            values["DB_USER"] = db_user
-        else:
-            values.setdefault("DB_USER", sanitize_sql_name(name, "_user"))
-        if db_password:
-            values["DB_PASSWORD"] = db_password
-        elif not values.get("DB_PASSWORD") or "REPLACE_" in values.get("DB_PASSWORD", ""):
-            values["DB_PASSWORD"] = generate_secret(28)
-    elif db_engine == "mariadb":
-        values["DB_HOST"] = "mariadb"
-        values["DB_PORT"] = "3306"
+            for lk in ("COMPOSE_FILE", "COMPOSE_PATH_SEPARATOR", "LOCAL_DB_IMAGE", "LOCAL_DB_VOLUME", "LOCAL_DB_MOUNT_PATH", "DB_ROOT_PASSWORD"):
+                values.pop(lk, None)
+            values["DB_HOST"] = "postgres" if db_engine == "postgres" else "mariadb"
+            values["DB_PORT"] = "5432" if db_engine == "postgres" else "3306"
+
         if db_name:
             values["DB_NAME"] = db_name
         else:
@@ -211,6 +241,8 @@ def _sync_project_env(
         elif not values.get("DB_PASSWORD") or "REPLACE_" in values.get("DB_PASSWORD", ""):
             values["DB_PASSWORD"] = generate_secret(28)
     else:
+        for lk in ("COMPOSE_FILE", "COMPOSE_PATH_SEPARATOR", "LOCAL_DB_IMAGE", "LOCAL_DB_VOLUME", "LOCAL_DB_MOUNT_PATH", "DB_ROOT_PASSWORD"):
+            values.pop(lk, None)
         for k in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
             values[k] = ""
 
@@ -284,6 +316,8 @@ def _update_yaml_metadata(
     webserver: str | None,
     ports: dict[str, int],
     db_engine: str | None = None,
+    db_mode: str | None = None,
+    db_version: str | None = None,
 ) -> None:
     data = load_yaml(cfg_path) if cfg_path.is_file() else {"schema_version": 1}
     if isinstance(data.get("project"), dict):
@@ -308,13 +342,17 @@ def _update_yaml_metadata(
         else:
             data["webserver"] = webserver
     if db_engine is not None:
-        data["database"] = {"engine": db_engine}
+        eff_mode = "none" if db_engine == "none" else (db_mode or "shared")
+        db_blk: dict[str, Any] = {"engine": db_engine, "mode": eff_mode}
+        if db_engine != "none" and db_version:
+            db_blk["version"] = db_version
+        data["database"] = db_blk
         if isinstance(data.get("services"), dict):
             if db_engine == "postgres":
                 data["services"]["mariadb"] = {"enabled": False, "mode": "shared"}
-                data["services"]["postgres"] = {"enabled": True, "mode": "shared"}
+                data["services"]["postgres"] = {"enabled": True, "mode": eff_mode}
             elif db_engine == "mariadb":
-                data["services"]["mariadb"] = {"enabled": True, "mode": "shared"}
+                data["services"]["mariadb"] = {"enabled": True, "mode": eff_mode}
                 if "postgres" in data["services"]:
                     data["services"]["postgres"] = {"enabled": False, "mode": "shared"}
             elif db_engine == "none":
@@ -431,6 +469,27 @@ def cmd_create(args: Any) -> int:
     if db_engine not in allowed_dbs:
         raise ValueError(f"Unsupported database '{db_engine}' for stack '{args.stack}'. Allowed: {', '.join(allowed_dbs)}")
 
+    db_version_req = (getattr(args, "db_version", None) or "").strip()
+    if db_engine == "none":
+        if db_version_req:
+            raise ValueError("Cannot pass --db-version when --db none is selected.")
+        db_mode = "none"
+        db_version = ""
+    else:
+        shared_tag = shared_db_default_tag(db_engine)
+        if not db_version_req:
+            db_mode = "shared"
+            db_version = shared_tag
+        else:
+            validate_tag(db_engine, db_version_req)
+            if db_version_req == shared_tag:
+                db_mode = "shared"
+                db_version = shared_tag
+                print(f"[INFO] --db-version '{db_version_req}' matches shared {db_engine}; using shared mode (no extra container).")
+            else:
+                db_mode = "local"
+                db_version = db_version_req
+
     modes = adapter.get("modes") or ["empty"]
     mode = args.mode or adapter.get("default_mode", modes[0])
     if mode not in modes:
@@ -480,9 +539,14 @@ def cmd_create(args: Any) -> int:
             "runtime": f"{rt_name}:{rt_ver}" if rt_name else "none",
             "webserver": ws,
             "database": db_engine,
+            "db_mode": db_mode,
+            "db_version": db_version or None,
             "mode": mode,
             "ports": ports,
         }
+        if db_mode == "local":
+            plan["local_db_volume"] = local_db_volume_name(args.name)
+            plan["local_db_mount_path"] = db_volume_mount_path(db_engine, db_version)
         if app_version:
             plan["app_version"] = app_version
         if web_tag:
@@ -493,7 +557,10 @@ def cmd_create(args: Any) -> int:
     # Copy template and write metadata
     _copy_template(adapter, proj_path)
     cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
-    _update_yaml_metadata(cfg_path, args.name, args.stack, rt_name, rt_ver, ws, ports, db_engine=db_engine)
+    _update_yaml_metadata(
+        cfg_path, args.name, args.stack, rt_name, rt_ver, ws, ports,
+        db_engine=db_engine, db_mode=db_mode, db_version=db_version,
+    )
     raw_after = load_yaml(cfg_path)
     if app_version:
         raw_after["app_version"] = app_version
@@ -502,11 +569,12 @@ def cmd_create(args: Any) -> int:
     save_yaml_atomic(cfg_path, raw_after)
     norm = normalize_project_config(load_yaml(cfg_path), adapter)
 
-    # Ensure ONLY required shared infra services are up (never recreate healthy unrelated containers)
+    # Ensure ONLY required shared infra services are up (never recreate healthy unrelated containers;
+    # for `db_mode=local`, do NOT start shared MariaDB or PostgreSQL!)
     svcs = norm.get("services") or {}
     adapter_svcs = adapter.get("services") or {}
-    needs_mdb = db_engine == "mariadb"
-    needs_pg = db_engine == "postgres"
+    needs_mdb = (db_engine == "mariadb" and db_mode == "shared")
+    needs_pg = (db_engine == "postgres" and db_mode == "shared")
     needs_redis = svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False))
     ensure_infra_for_project(
         needs_mariadb=needs_mdb,
@@ -517,15 +585,18 @@ def cmd_create(args: Any) -> int:
 
     ensure_shared_cache_volumes(adapter, os.getuid(), os.getgid())
 
-    db_name = sanitize_sql_name(args.name, "_db") if (needs_mdb or needs_pg) else None
-    db_user = sanitize_sql_name(args.name, "_user") if (needs_mdb or needs_pg) else None
-    db_pass = generate_secret(28) if (needs_mdb or needs_pg) else None
+    db_name = sanitize_sql_name(args.name, "_db") if db_engine != "none" else None
+    db_user = sanitize_sql_name(args.name, "_user") if db_engine != "none" else None
+    db_pass = generate_secret(28) if db_engine != "none" else None
     if needs_mdb and db_name and db_user and db_pass:
         create_project_db(db_name, db_user, db_pass)
         print(f"[OK] Created isolated MariaDB database '{db_name}' and user '{db_user}'.")
     elif needs_pg and db_name and db_user and db_pass:
         create_project_pg_db(db_name, db_user, db_pass)
         print(f"[OK] Created isolated PostgreSQL database '{db_name}' and role '{db_user}'.")
+    elif db_mode == "local":
+        _pull_if_missing(validate_tag(db_engine, db_version))
+        print(f"[OK] Configured per-project local {db_engine}:{db_version} (volume={local_db_volume_name(args.name)}, mount={db_volume_mount_path(db_engine, db_version)}).")
     else:
         print(f"[INFO] Database engine set to 'none' (no database created for '{args.name}').")
 
@@ -629,8 +700,9 @@ def _start_project(name: str, tools: bool = False) -> int:
     svcs = norm.get("services") or {}
     adapter_svcs = adapter.get("services") or {}
     db_engine = norm.get("db_engine") or "none"
-    needs_mdb = db_engine == "mariadb"
-    needs_pg = db_engine == "postgres"
+    db_mode = norm.get("db_mode") or ("none" if db_engine == "none" else "shared")
+    needs_mdb = (db_engine == "mariadb" and db_mode == "shared")
+    needs_pg = (db_engine == "postgres" and db_mode == "shared")
     needs_redis = svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False))
     ensure_infra_for_project(
         needs_mariadb=needs_mdb,
@@ -645,6 +717,11 @@ def _start_project(name: str, tools: bool = False) -> int:
     profile = env.get("COMPOSE_PROFILES") or None
 
     run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d"]), cwd=proj_path)
+
+    if db_mode == "local" and db_engine != "none":
+        compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(name)
+        db_cname = wait_for_local_db_healthy(compose_project, wait_seconds=60)
+        print(f"[OK] Local {db_engine} database healthy ({db_cname}).")
 
     # Check declared runtime extensions (generic!)
     rt = adapter.get("default_runtime") or {}
@@ -732,6 +809,8 @@ def cmd_archive(args: Any) -> int:
     dump_file: str | None = None
 
     db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "mariadb"
+    db_mode = norm.get("db_mode") or env.get("DB_MODE") or ("none" if db_engine == "none" else "shared")
+    db_version = norm.get("db_version") or (shared_db_default_tag(db_engine) if db_engine in ("mariadb", "postgres") and db_mode == "shared" else "")
     if args.dump_db:
         if db_engine == "none":
             print(f"[INFO] Skipping database dump: project '{args.name}' uses db_engine=none.")
@@ -739,20 +818,30 @@ def cmd_archive(args: Any) -> int:
             db_name = env.get("DB_NAME", "")
             if not db_name:
                 raise ValueError(f"DB_NAME is missing in {proj_path / '.env'}; cannot dump database.")
-            ensure_infra_for_project(
-                needs_mariadb=(db_engine == "mariadb"),
-                needs_postgres=(db_engine == "postgres"),
-            )
+            local_cname: str | None = None
+            if db_mode == "local":
+                st_loc = local_db_status(compose_project)
+                if st_loc["health"] != "healthy" or not st_loc["container"]:
+                    raise RuntimeError(f"Local database service for '{args.name}' is not healthy (status={st_loc['status']}, health={st_loc['health']}).")
+                local_cname = st_loc["container"]
+            else:
+                ensure_infra_for_project(
+                    needs_mariadb=(db_engine == "mariadb"),
+                    needs_postgres=(db_engine == "postgres"),
+                )
             ts = utc_now().replace(":", "").replace("-", "")
             out_path = archive_dir / f"{args.name}-{ts}.sql.gz"
             dump_database_gz(
                 db_name, out_path,
                 db_engine=db_engine,
+                db_mode=db_mode,
+                container_name=local_cname,
                 db_user=env.get("DB_USER") or None,
                 db_password=env.get("DB_PASSWORD") or None,
+                db_root_password=env.get("DB_ROOT_PASSWORD") or None,
             )
             dump_file = str(out_path)
-            print(f"[OK] Database dumped ({db_engine}) to {out_path} (mode 0600, {out_path.stat().st_size} bytes).")
+            print(f"[OK] Database dumped ({db_engine}/{db_mode}) to {out_path} (mode 0600, {out_path.stat().st_size} bytes).")
 
     # Remove ephemeral containers across ALL profiles & empty edge network (NEVER pass -v!)
     extra_p = [p for p in [env.get("COMPOSE_PROFILES", ""), *(adapter.get("allowed_webservers") or [])] if p]
@@ -766,6 +855,8 @@ def cmd_archive(args: Any) -> int:
         "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
         "webserver": norm.get("webserver"),
         "db_engine": db_engine,
+        "db_mode": db_mode,
+        "db_version": db_version or None,
         "required_extensions": norm.get("runtime_extensions", []),
         "ports": entry.get("ports", {}),
         "dump_file": dump_file,
@@ -791,6 +882,7 @@ def cmd_restore(args: Any) -> int:
             raise ValueError(f"Port conflict restoring '{args.name}' ({pname}={pval}): {reason}")
 
     db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "mariadb"
+    db_mode = norm.get("db_mode") or env.get("DB_MODE") or ("none" if db_engine == "none" else "shared")
     if args.restore_db:
         if db_engine == "none":
             raise ValueError(f"Project '{args.name}' uses db_engine=none; cannot restore a database dump.")
@@ -804,23 +896,44 @@ def cmd_restore(args: Any) -> int:
                         f"Database engine mismatch: archive-meta.json recorded '{meta_engine}', "
                         f"but project '{args.name}' is configured for '{db_engine}'."
                     )
+                meta_mode = str(ameta.get("db_mode") or "").strip().lower()
+                if meta_mode and meta_mode != db_mode:
+                    print(
+                        f"[WARN] Database mode differs: archive-meta.json recorded db_mode='{meta_mode}', "
+                        f"but project '{args.name}' uses db_mode='{db_mode}'. Proceeding with '{db_mode}'.",
+                        file=sys.stderr,
+                    )
             except json.JSONDecodeError:
                 pass
         dump_path = Path(args.restore_db).expanduser().resolve()
         db_name = env.get("DB_NAME", "")
         if not db_name:
             raise ValueError("DB_NAME missing in .env; cannot restore database.")
-        ensure_infra_for_project(
-            needs_mariadb=(db_engine == "mariadb"),
-            needs_postgres=(db_engine == "postgres"),
-        )
+        local_cname: str | None = None
+        if db_mode == "local":
+            compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
+            st_loc = local_db_status(compose_project)
+            if st_loc["health"] != "healthy":
+                env = _sync_project_env(proj_path, adapter, norm, ports)
+                run_cmd(project_compose_cmd(proj_path, env.get("COMPOSE_PROFILES") or None, ["up", "-d", "db"]), cwd=proj_path)
+                local_cname = wait_for_local_db_healthy(compose_project, wait_seconds=60)
+            else:
+                local_cname = st_loc["container"]
+        else:
+            ensure_infra_for_project(
+                needs_mariadb=(db_engine == "mariadb"),
+                needs_postgres=(db_engine == "postgres"),
+            )
         restore_database_gz(
             db_name, dump_path,
             db_engine=db_engine,
+            db_mode=db_mode,
+            container_name=local_cname,
             db_user=env.get("DB_USER") or None,
             db_password=env.get("DB_PASSWORD") or None,
+            db_root_password=env.get("DB_ROOT_PASSWORD") or None,
         )
-        print(f"[OK] Restored {db_engine} database '{db_name}' from {dump_path}.")
+        print(f"[OK] Restored {db_engine} ({db_mode}) database '{db_name}' from {dump_path}.")
 
     if args.no_start:
         entry["state"] = "configured"
@@ -838,6 +951,8 @@ def cmd_delete(args: Any) -> int:
         raise ValueError(f"Explicit confirmation required: pass --confirm {args.name}")
     env = read_env_file(proj_path / ".env")
     db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "mariadb"
+    db_mode = norm.get("db_mode") or env.get("DB_MODE") or ("none" if db_engine == "none" else "shared")
+    local_vol = (env.get("LOCAL_DB_VOLUME") or "").strip() if db_mode == "local" else ""
     compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
     edge_network = f"dl-edge-{args.name}"
     extra_p = [p for p in [env.get("COMPOSE_PROFILES", ""), *(adapter.get("allowed_webservers") or [])] if p]
@@ -847,7 +962,8 @@ def cmd_delete(args: Any) -> int:
         verify_project_torn_down(compose_project, edge_network)
         entry["state"] = "configured"
         upsert_project(entry)
-        print(f"[OK] Deleted runtime containers/edge network for '{args.name}' (source, DB [{db_engine}], and registry entry preserved).")
+        vol_note = f", local volume '{local_vol}'" if local_vol else ""
+        print(f"[OK] Deleted runtime containers/edge network for '{args.name}' (source, DB [{db_engine}/{db_mode}]{vol_note}, and registry entry preserved).")
         return 0
 
     if args.purge_all:
@@ -855,7 +971,16 @@ def cmd_delete(args: Any) -> int:
         verify_project_torn_down(compose_project, edge_network)
         shutil.rmtree(proj_path, ignore_errors=False)
         remove_project(args.name)
-        db_note = "No database volume touched (db_engine=none)." if db_engine == "none" else f"Shared {db_engine} volume and database were NOT deleted."
+        if db_mode == "local" and local_vol:
+            removed = remove_local_db_volume_safe(local_vol)
+            db_note = (
+                f"Removed per-project local volume '{local_vol}' (shared DB volumes untouched)."
+                if removed else f"Local volume '{local_vol}' was already absent (shared DB volumes untouched)."
+            )
+        elif db_engine == "none":
+            db_note = "No database volume touched (db_engine=none)."
+        else:
+            db_note = f"Shared {db_engine} volume and database were NOT deleted."
         print(f"[OK] Removed runtime, directory ({proj_path}), and registry entry for '{args.name}'. {db_note}")
         return 0
 
@@ -889,6 +1014,15 @@ def cmd_status(args: Any) -> int:
     env = read_env_file(proj_path / ".env")
     profile = env.get("COMPOSE_PROFILES") or None
     rows = inspect_compose_containers(proj_path, profile) if (proj_path / "compose.yml").is_file() else []
+    db_engine = norm.get("db_engine") or "none"
+    db_mode = norm.get("db_mode") or ("none" if db_engine == "none" else "shared")
+    db_ver = norm.get("db_version") or (shared_db_default_tag(db_engine) if db_engine in ("mariadb", "postgres") and db_mode == "shared" else "")
+    if db_engine == "none":
+        db_label = "none"
+    elif db_mode == "local" and db_ver:
+        db_label = f"{db_engine}:{db_ver} (local)"
+    else:
+        db_label = f"{db_engine} (shared)"
     print(json.dumps({
         "name": args.name,
         "stack": entry["stack"],
@@ -896,7 +1030,10 @@ def cmd_status(args: Any) -> int:
         "path": str(proj_path),
         "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
         "webserver": norm.get("webserver"),
-        "db_engine": norm.get("db_engine"),
+        "db": db_label,
+        "db_engine": db_engine,
+        "db_mode": db_mode,
+        "db_version": db_ver or None,
         "ports": ports,
         "containers": [
             {"name": r.get("Name"), "service": r.get("Service"), "state": r.get("State"), "status": r.get("Status")}
@@ -1123,12 +1260,32 @@ def cmd_php_disable(args: Any) -> int:
 
 def cmd_cleanup(args: Any) -> int:
     execute = bool(args.execute)
-    want_all = not (args.containers or args.networks or args.dangling_images)
+    want_unused = bool(getattr(args, "unused_images", False))
+    want_all = not (args.containers or args.networks or args.dangling_images or want_unused)
     cands = list_cleanup_candidates()
 
     sel_c = cands["containers"] if (want_all or args.containers) else []
     sel_n = cands["networks"] if (want_all or args.networks) else []
     sel_i = cands["dangling_images"] if (want_all or args.dangling_images) else []
+
+    # Image reference counting across ALL registered projects (running, stopped, configured, archived)
+    projects = load_registry()["projects"]
+    ref_info = collect_image_references(projects)
+    ref_map: dict[str, list[dict[str, str]]] = ref_info["references"]
+    unreadable: list[dict[str, str]] = ref_info["unreadable_projects"]
+    local_imgs = list_tagged_local_images()
+    base_imgs = protected_base_images([im["ref"] for im in local_imgs])
+
+    referenced_custom: list[tuple[str, str, list[dict[str, str]]]] = []
+    unused_custom: list[tuple[str, str]] = []
+    for im in sorted(local_imgs, key=lambda x: x["ref"]):
+        ref = im["ref"]
+        if ref in base_imgs:
+            continue
+        if ref in ref_map:
+            referenced_custom.append((ref, im["size"], ref_map[ref]))
+        else:
+            unused_custom.append((ref, im["size"]))
 
     mode = "EXECUTE" if execute else "DRY-RUN"
     print(f"=== DockerLab Safe Cleanup ({mode}) ===")
@@ -1142,9 +1299,27 @@ def cmd_cleanup(args: Any) -> int:
     for i in sel_i:
         print(f"  - {i['id']} ({i['size']})")
 
+    print(f"Referenced custom images (protected): {len(referenced_custom)}")
+    for ref, size, users in referenced_custom:
+        labels = ", ".join(f"{u['state']}: {u['project']}" for u in users)
+        print(f"  - {ref} ({size})  [PROTECTED — referenced by {labels}]")
+
+    print(f"Unused custom images (refcount=0): {len(unused_custom)}")
+    for ref, size in unused_custom:
+        print(f"  - {ref} ({size})")
+
+    if unreadable:
+        print("[WARN] Fail-safe active: unreadable/missing dockerlab.yml for project(s):", file=sys.stderr)
+        for u in unreadable:
+            print(f"  - {u['project']} ({u['state']}): {u['reason']}", file=sys.stderr)
+
     if not execute:
-        print("[DRY-RUN] No resources were removed. Pass --execute to remove ONLY the items listed above.")
+        print("[DRY-RUN] No resources were removed. Pass --execute to remove ephemeral items (add --unused-images explicitly to remove refcount=0 custom tags).")
         return 0
+
+    if want_unused and ref_info["fail_safe"]:
+        print("[ERROR] Refusing to remove unused custom images because one or more registered projects could not be inspected (fail-safe).", file=sys.stderr)
+        return 1
 
     for c in sel_c:
         run_cmd(["docker", "rm", c["id"]])
@@ -1152,7 +1327,15 @@ def cmd_cleanup(args: Any) -> int:
         run_cmd(["docker", "network", "rm", n["name"]])
     for i in sel_i:
         run_cmd(["docker", "image", "rm", i["id"]])
-    print("[OK] Safe cleanup complete (volumes, shared services, and active images were untouched).")
+
+    if want_unused:
+        for ref, _ in unused_custom:
+            print(f"[INFO] Removing unused custom image (refcount=0): {ref}")
+            run_cmd(["docker", "rmi", ref])
+    elif unused_custom:
+        print("[INFO] Unused custom images were NOT removed (pass --unused-images explicitly to remove them).")
+
+    print("[OK] Safe cleanup complete (volumes, shared services, base images, and referenced custom images were untouched).")
     return 0
 
 
@@ -1253,6 +1436,8 @@ def cmd_snapshot_create(args: Any) -> int:
     entry, proj_path, _, norm = _require_registered(args.name)
     env = read_env_file(proj_path / ".env")
     db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "none"
+    db_mode = norm.get("db_mode") or env.get("DB_MODE") or ("none" if db_engine == "none" else "shared")
+    db_version = norm.get("db_version") or (shared_db_default_tag(db_engine) if db_engine in ("mariadb", "postgres") and db_mode == "shared" else "")
     if db_engine == "none":
         raise ValueError(f"Project '{args.name}' uses db_engine=none; cannot create a database snapshot.")
     db_name = env.get("DB_NAME", "")
@@ -1264,10 +1449,18 @@ def cmd_snapshot_create(args: Any) -> int:
         raise ValueError(f"Invalid snapshot label '{label}'. Allowed: letters, digits, underscore, hyphen (max 32).")
 
     # Verify required DB container is healthy WITHOUT stopping or restarting anything
-    st = infra_status()
-    cname = "dockerlab-postgres" if db_engine == "postgres" else "dockerlab-mariadb"
-    if st.get(cname, {}).get("health") != "healthy":
-        raise RuntimeError(f"Required database service '{cname}' is not healthy ({st.get(cname, {}).get('status', 'absent')}). Start it first.")
+    local_cname: str | None = None
+    if db_mode == "local":
+        compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
+        st_loc = local_db_status(compose_project)
+        if st_loc["health"] != "healthy" or not st_loc["container"]:
+            raise RuntimeError(f"Local database service for '{args.name}' is not healthy (status={st_loc['status']}, health={st_loc['health']}). Start it first.")
+        local_cname = st_loc["container"]
+    else:
+        st = infra_status()
+        cname = "dockerlab-postgres" if db_engine == "postgres" else "dockerlab-mariadb"
+        if st.get(cname, {}).get("health") != "healthy":
+            raise RuntimeError(f"Required database service '{cname}' is not healthy ({st.get(cname, {}).get('status', 'absent')}). Start it first.")
 
     ts_iso = utc_now()
     ts_slug = ts_iso.replace(":", "").replace("-", "").replace("+0000", "Z")
@@ -1282,8 +1475,11 @@ def cmd_snapshot_create(args: Any) -> int:
     dump_database_gz(
         db_name, gz_path,
         db_engine=db_engine,
+        db_mode=db_mode,
+        container_name=local_cname,
         db_user=env.get("DB_USER") or None,
         db_password=env.get("DB_PASSWORD") or None,
+        db_root_password=env.get("DB_ROOT_PASSWORD") or None,
     )
     os.chmod(gz_path, 0o600)
     digest = _sha256_file(gz_path)
@@ -1297,6 +1493,8 @@ def cmd_snapshot_create(args: Any) -> int:
         "project": args.name,
         "stack": entry["stack"],
         "db_engine": db_engine,
+        "db_mode": db_mode,
+        "db_version": db_version or None,
         "sha256": digest,
         "size_bytes": size_bytes,
         "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
@@ -1305,7 +1503,7 @@ def cmd_snapshot_create(args: Any) -> int:
         "git_commit": git_meta["git_commit"],
     }
     _write_json_0600(meta_path, meta)
-    print(f"[OK] Online snapshot '{snap_id}' created ({db_engine}, {_human_size(size_bytes)}, sha256={digest[:12]}, mode 0600).")
+    print(f"[OK] Online snapshot '{snap_id}' created ({db_engine}/{db_mode}, {_human_size(size_bytes)}, sha256={digest[:12]}, mode 0600).")
     return 0
 
 
@@ -1349,11 +1547,19 @@ def cmd_snapshot_restore(args: Any) -> int:
 
     env = read_env_file(proj_path / ".env")
     db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "none"
+    db_mode = norm.get("db_mode") or env.get("DB_MODE") or ("none" if db_engine == "none" else "shared")
     meta_engine = str(meta.get("db_engine") or "").strip().lower()
+    meta_mode = str(meta.get("db_mode") or "").strip().lower()
     if db_engine == "none":
         raise ValueError(f"Project '{args.name}' uses db_engine=none; cannot restore snapshot.")
     if meta_engine and meta_engine != db_engine:
         raise ValueError(f"Database engine mismatch: snapshot '{snap_id}' is '{meta_engine}', project uses '{db_engine}'.")
+    if meta_mode and meta_mode != db_mode:
+        print(
+            f"[WARN] Database mode differs: snapshot '{snap_id}' recorded db_mode='{meta_mode}', "
+            f"but project '{args.name}' uses db_mode='{db_mode}'. Proceeding with '{db_mode}'.",
+            file=sys.stderr,
+        )
 
     expected_sha = str(meta.get("sha256") or "")
     actual_sha = _sha256_file(gz_path)
@@ -1364,18 +1570,29 @@ def cmd_snapshot_restore(args: Any) -> int:
     if not db_name:
         raise ValueError(f"DB_NAME missing in {proj_path / '.env'}; cannot restore snapshot.")
 
-    st = infra_status()
-    cname = "dockerlab-postgres" if db_engine == "postgres" else "dockerlab-mariadb"
-    if st.get(cname, {}).get("health") != "healthy":
-        raise RuntimeError(f"Required database service '{cname}' is not healthy. Start it first.")
+    local_cname: str | None = None
+    if db_mode == "local":
+        compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
+        st_loc = local_db_status(compose_project)
+        if st_loc["health"] != "healthy" or not st_loc["container"]:
+            raise RuntimeError(f"Local database service for '{args.name}' is not healthy. Start it first.")
+        local_cname = st_loc["container"]
+    else:
+        st = infra_status()
+        cname = "dockerlab-postgres" if db_engine == "postgres" else "dockerlab-mariadb"
+        if st.get(cname, {}).get("health") != "healthy":
+            raise RuntimeError(f"Required database service '{cname}' is not healthy. Start it first.")
 
     restore_database_gz(
         db_name, gz_path,
         db_engine=db_engine,
+        db_mode=db_mode,
+        container_name=local_cname,
         db_user=env.get("DB_USER") or None,
         db_password=env.get("DB_PASSWORD") or None,
+        db_root_password=env.get("DB_ROOT_PASSWORD") or None,
     )
-    print(f"[OK] Restored snapshot '{snap_id}' into {db_engine} database '{db_name}' (sha256 verified: {actual_sha[:12]}).")
+    print(f"[OK] Restored snapshot '{snap_id}' into {db_engine} ({db_mode}) database '{db_name}' (sha256 verified: {actual_sha[:12]}).")
     return 0
 
 
@@ -1420,18 +1637,25 @@ def cmd_service_list(args: Any) -> int:
     svcs = norm.get("services") or {}
     adapter_svcs = adapter.get("services") or {}
     db_engine = norm.get("db_engine") or "none"
+    db_mode = norm.get("db_mode") or ("none" if db_engine == "none" else "shared")
     redis_enabled = bool(svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False)))
     st = infra_status()
+    env = read_env_file(proj_path / ".env")
+    compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
+    loc_info = local_db_status(compose_project) if db_mode == "local" else None
+
+    mdb_info = loc_info if (db_engine == "mariadb" and loc_info) else st.get("dockerlab-mariadb", {})
+    pg_info = loc_info if (db_engine == "postgres" and loc_info) else st.get("dockerlab-postgres", {})
 
     rows = [
-        ("mariadb", db_engine == "mariadb", st.get("dockerlab-mariadb", {})),
-        ("postgres", db_engine == "postgres", st.get("dockerlab-postgres", {})),
-        ("redis", redis_enabled, st.get("dockerlab-redis", {})),
+        ("mariadb", db_engine == "mariadb", db_mode if db_engine == "mariadb" else "-", mdb_info),
+        ("postgres", db_engine == "postgres", db_mode if db_engine == "postgres" else "-", pg_info),
+        ("redis", redis_enabled, "shared" if redis_enabled else "-", st.get("dockerlab-redis", {})),
     ]
     print(f"Project: {args.name} ({proj_path})")
-    print(f"{'SERVICE':12s} {'PROJECT':10s} {'CONTAINER':12s} HEALTH")
-    for sname, enabled, info in rows:
-        print(f"{sname:12s} {'enabled' if enabled else 'disabled':10s} {info.get('status', 'absent'):12s} {info.get('health', 'none')}")
+    print(f"{'SERVICE':12s} {'PROJECT':10s} {'MODE':8s} {'CONTAINER':12s} HEALTH")
+    for sname, enabled, smode, info in rows:
+        print(f"{sname:12s} {'enabled' if enabled else 'disabled':10s} {smode:8s} {info.get('status', 'absent'):12s} {info.get('health', 'none')}")
     return 0
 
 
@@ -1729,4 +1953,117 @@ def cmd_upgrade_web(args: Any, _healthcheck_fn: Any = None) -> int:
         return 1
 
     print(f"[OK] Upgraded '{args.name}' webserver {ws}: {old_tag} -> {target_tag} (PHP container untouched, secrets preserved).")
+    return 0
+
+
+_PHP_VER_RE = re.compile(r"^[0-9]+\.[0-9]+$")
+
+
+def _set_php_version_in_yaml(cfg_path: Path, version: str) -> None:
+    raw = load_yaml(cfg_path)
+    php_blk = _get_php_block_mut(raw)
+    php_blk["version"] = str(version)
+    save_yaml_atomic(cfg_path, raw)
+
+
+def _live_container_php_major_minor(proj_path: Path, profile: str | None, service: str) -> str:
+    res = run_cmd(
+        project_compose_cmd(proj_path, profile, ["exec", "-T", service, "php", "-r", "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;"]),
+        cwd=proj_path,
+        capture=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return ""
+    return res.stdout.strip()
+
+
+def cmd_upgrade_php(args: Any, _healthcheck_fn: Any = None) -> int:
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    if norm.get("runtime_name") != "php":
+        raise ValueError(f"Project '{args.name}' does not use a PHP runtime (runtime={norm.get('runtime_name')}).")
+
+    target_ver = (getattr(args, "version", None) or "").strip()
+    if not _PHP_VER_RE.fullmatch(target_ver):
+        raise ValueError(f"Invalid PHP version '{target_ver}'. Expected format: 8.x (e.g., 8.3, 8.4, 8.5).")
+
+    target_image = f"dockerlab/php:{target_ver}"
+    if run_cmd(["docker", "image", "inspect", target_image], capture=True, check=False).returncode != 0:
+        raise RuntimeError(
+            f"Local image '{target_image}' is not installed (no automatic pull/build performed).\n"
+            f"Build it with: {DOCKERLAB_ROOT / 'infrastructure' / 'php' / 'scripts' / 'build.sh'} {target_ver}"
+        )
+
+    old_ver = (norm.get("runtime_version") or "").strip()
+    if old_ver == target_ver:
+        print(f"[OK] Project '{args.name}' is already on PHP {target_ver} ({target_image}).")
+        return 0
+
+    # Pre-flight compatibility checks BEFORE touching dockerlab.yml or containers
+    php_full, mods = _load_image_php_modules(target_image)
+    issues: list[str] = []
+
+    declared = [str(e) for e in (norm.get("runtime_extensions") or [])]
+    missing_exts = [e for e in declared if e.lower() not in mods and not (e.lower() == "opcache" and "zend opcache" in mods)]
+    if missing_exts:
+        issues.append(f"Declared extension(s) missing in {target_image}: {', '.join(missing_exts)}")
+
+    composer_issues = check_composer_compatibility(proj_path / "src" / "composer.json", php_full, mods)
+    issues.extend(composer_issues)
+
+    force = bool(getattr(args, "force", False))
+    if issues:
+        if not force:
+            detail = "\n  - ".join(issues)
+            print(
+                f"[ERROR] PHP upgrade {old_ver} -> {target_ver} blocked by compatibility check(s) (no live changes made):\n  - {detail}\n"
+                f"Re-run with --force only if you intend to override these checks.",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"[WARN] --force specified; proceeding despite compatibility warning(s):", file=sys.stderr)
+        for iss in issues:
+            print(f"  - {iss}", file=sys.stderr)
+    else:
+        print(f"[OK] Pre-flight compatibility passed for {target_image} (PHP {php_full}, {len(declared)} declared ext(s), composer.json checked).")
+
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    ports = dict(entry.get("ports") or {})
+    rt_service = str((adapter.get("default_runtime") or {}).get("service") or "php")
+    old_env = read_env_file(proj_path / ".env")
+    old_profile = old_env.get("COMPOSE_PROFILES") or None
+
+    try:
+        _set_php_version_in_yaml(cfg_path, target_ver)
+        new_norm = normalize_project_config(load_yaml(cfg_path), adapter)
+        new_env = _sync_project_env(proj_path, adapter, new_norm, ports)
+        new_profile = new_env.get("COMPOSE_PROFILES") or None
+
+        php_svcs = list_php_compose_services(proj_path, new_profile) or [rt_service]
+        # Recreate ONLY PHP-runtime services (keep webserver and vite running uninterrupted when possible)
+        run_cmd(project_compose_cmd(proj_path, new_profile, ["up", "-d", "--no-deps", "--force-recreate", *php_svcs]), cwd=proj_path)
+
+        live_mm = _live_container_php_major_minor(proj_path, new_profile, rt_service)
+        if live_mm != target_ver:
+            raise RuntimeError(f"Expected live PHP '{target_ver}' inside '{rt_service}', got '{live_mm or 'unknown'}'.")
+
+        hc_fn = _healthcheck_fn or _probe_project_health
+        ok_hc, code, msg = hc_fn(proj_path, adapter, ports)
+        if not ok_hc:
+            raise RuntimeError(f"Healthcheck failed after upgrading PHP to {target_ver} (code={code}, {msg}).")
+    except Exception as exc:
+        print(f"[ERROR] PHP upgrade failed ({exc}). Rolling back to PHP {old_ver} ...", file=sys.stderr)
+        _set_php_version_in_yaml(cfg_path, old_ver)
+        rb_norm = normalize_project_config(load_yaml(cfg_path), adapter)
+        rb_env = _sync_project_env(proj_path, adapter, rb_norm, ports)
+        rb_profile = rb_env.get("COMPOSE_PROFILES") or old_profile
+        rb_svcs = list_php_compose_services(proj_path, rb_profile) or [rt_service]
+        run_cmd(project_compose_cmd(proj_path, rb_profile, ["up", "-d", "--no-deps", "--force-recreate", *rb_svcs]), cwd=proj_path, check=False)
+        rb_mm = _live_container_php_major_minor(proj_path, rb_profile, rt_service)
+        ok_rb, rb_code, _ = _probe_project_health(proj_path, adapter, ports)
+        rb_state = f"healthy (HTTP {rb_code}, PHP {rb_mm})" if ok_rb else f"unhealthy (code={rb_code}, PHP {rb_mm})"
+        print(f"[ROLLBACK] Restored PHP {old_ver} -> {rb_state}.", file=sys.stderr)
+        return 1
+
+    print(f"[OK] Upgraded '{args.name}' PHP: {old_ver} -> {target_ver} (services recreated: {', '.join(php_svcs)}; secrets preserved).")
     return 0

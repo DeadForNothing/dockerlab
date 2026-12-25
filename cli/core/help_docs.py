@@ -12,7 +12,7 @@ from typing import Any, Callable, TextIO
 from .adapters import discover_adapters
 from .config import DOCKERLAB_ROOT, REGISTRY_PATH
 
-CLI_VERSION = "1.9.0-dev"
+CLI_VERSION = "2.0.0"
 
 # ANSI SGR codes (emitted ONLY when stdout is a TTY and NO_COLOR / --no-color are not set)
 _RESET = "\033[0m"
@@ -70,7 +70,7 @@ ROOT_COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("infra",    "Manage shared infrastructure (MariaDB, Redis, phpMyAdmin, PostgreSQL)"),
         ("images",   "Browse cached official Docker Hub tags (image-policy allowlist)"),
         ("web",      "Switch project webserver (nginx <-> apache) with config test gate"),
-        ("upgrade",  "Upgrade project components safely with rollback (currently: web)"),
+        ("upgrade",  "Upgrade project components safely with rollback (web, php)"),
         ("php",      "Inspect shared dockerlab/php images and manage project extensions"),
     ]),
     ("MAINTENANCE & HELP", [
@@ -92,10 +92,10 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         ),
         "examples": [
             "dev create wordpress my-site --web nginx --web-tag 1.30.9-alpine --runtime-version 8.4",
+            "dev create wordpress my-site --db mariadb --db-version 10.11.20 --mode fresh",
+            "dev create go my-api --db postgres --db-version 17.12-alpine --mode fresh",
             "dev create wordpress my-site --app-version 6.7.2 --no-start",
             "dev create laravel my-app --db postgres --extra-port vite=5174",
-            "dev create go my-api --db postgres --mode fresh",
-            "dev create rust my-svc --db mariadb --mode empty --no-start",
             "dev create node my-web --db none --dry-run",
         ],
         "see_also": ["dev stacks", "dev guide quickstart", "dev guide db", "dev guide stacks"],
@@ -424,12 +424,14 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "see_also": ["dev upgrade web", "dev images tags", "dev guide profiles"],
     },
     "upgrade": {
-        "summary": "Upgrade project components safely with rollback (currently: web)",
-        "description": "Upgrades pinned official images safely with pre-flight checks and automatic rollback (designed for future php component support).",
+        "summary": "Upgrade project components safely with rollback (web, php)",
+        "description": "Upgrades pinned official web image tags (`web --tag`) or shared PHP runtime versions (`php --version`) with pre-flight checks and automatic rollback.",
         "examples": [
             "dev upgrade my-site web --tag 1.31.11-alpine",
+            "dev upgrade my-site php --version 8.5",
+            "dev upgrade my-laravel php --version 8.5 --force",
         ],
-        "see_also": ["dev images tags", "dev web switch", "dev guide upgrades"],
+        "see_also": ["dev images tags", "dev web switch", "dev php check", "dev guide upgrades"],
     },
     "upgrade web": {
         "summary": "Upgrade a project's nginx/apache official image tag safely",
@@ -438,6 +440,15 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev upgrade my-site web --tag 1.31.11-alpine",
         ],
         "see_also": ["dev images tags", "dev web switch", "dev guide upgrades"],
+    },
+    "upgrade php": {
+        "summary": "Upgrade a project's shared dockerlab/php version safely",
+        "description": "Validates declared extensions and src/composer.json (require.php & ext-*) before touching live state, recreates only PHP services, verifies live PHP_MAJOR_MINOR + healthcheck, and rolls back automatically on failure.",
+        "examples": [
+            "dev upgrade my-site php --version 8.5",
+            "dev upgrade my-laravel php --version 8.4 --force",
+        ],
+        "see_also": ["dev php list", "dev php check", "dev guide php", "dev guide upgrades"],
     },
     "php": {
         "summary": "Inspect shared dockerlab/php images and manage project extensions",
@@ -486,12 +497,15 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
     "cleanup": {
         "summary": "Safe cleanup of ephemeral DockerLab resources (alias: clean)",
         "description": (
-            "Defaults to --dry-run. Only targets stopped ephemeral DockerLab-managed containers, "
-            "empty dl-edge-* networks, and dangling images. Never removes volumes or shared DBs."
+            "Defaults to --dry-run. Reports stopped ephemeral containers, empty dl-edge-* networks, "
+            "dangling images, referenced custom images (protected across running, stopped, and archived "
+            "projects), and refcount=0 unused custom images. Never removes volumes or shared DBs. "
+            "Pass --execute --unused-images explicitly to remove refcount=0 custom tags (fail-safe protected)."
         ),
         "examples": [
             "dev clean --dry-run",
             "dev clean --execute",
+            "dev clean --execute --unused-images",
             "dev cleanup --execute --containers --networks",
         ],
         "see_also": ["dev guide safety", "dev archive"],
@@ -669,6 +683,20 @@ Key rules:
 - `dev archive --dump-db` chooses `mariadb-dump` or `pg_dump` from `db_engine`, stores the
   compressed dump with mode 0600, and records `db_engine` in `.dockerlab/archive-meta.json`.
 - `dev restore --restore-db <file>` verifies `db_engine` matches before restoring.
+- When `--db-version <tag>` is passed and differs from the shared default in
+  `infrastructure/services.json`, DockerLab provisions an isolated per-project `local-db`
+  container (attached only to `dl-edge-<project>`, zero host ports) via:
+    infrastructure/db-profiles/local-mariadb.yml
+    infrastructure/db-profiles/local-postgres.yml
+  PostgreSQL data mount path adapts automatically:
+    <= 17 -> /var/lib/postgresql/data
+    >= 18 -> /var/lib/postgresql
+  MariaDB uses /var/lib/mysql. Per-project volume name: `dl_<safe_name>_db_data`.
+  (If `--db-version` matches the shared default, `mode: shared` is used automatically.)
+- `dev archive --dump-db` and `dev snapshot` support both `shared` and `local` modes and record
+  both `db_engine` and `db_mode` in metadata.
+- For upgrading shared MariaDB/PostgreSQL services, see:
+    documentation/operations/database-upgrade-guide.md
 - To manage shared services manually:
     dev infra status
     dev infra up [--tools] [--postgres]
@@ -829,12 +857,15 @@ Commands:
   dev images tags nginx [--refresh]
   dev images tags apache [--refresh]
   dev upgrade <project> web --tag <tag>
+  dev upgrade <project> php --version <8.x> [--force]
   dev web switch <project> <nginx|apache> [--tag <tag>]
 
 Safety guarantees:
-- Only tags matching `infrastructure/image-policy.json` are accepted (never arbitrary image refs).
-- Config Test Gate runs `nginx -t` / `httpd -t` in a temporary container BEFORE touching live state.
-- Only the web container is recreated (`--no-deps`); PHP-FPM keeps running uninterrupted.
+- Web: only tags matching `infrastructure/image-policy.json` are accepted (never arbitrary image refs).
+- Web: Config Test Gate runs `nginx -t` / `httpd -t` in a temporary container BEFORE touching live state.
+- Web: only the web container is recreated (`--no-deps`); PHP-FPM keeps running uninterrupted.
+- PHP: verifies local `dockerlab/php:<8.x>` exists (no auto pull/build), checks declared extensions and
+  `src/composer.json` (`require.php` & `ext-*`), recreates only PHP services, and checks live `PHP_MAJOR_MINOR`.
 - Automatic rollback restores `dockerlab.yml`, `.env`, and the previous container on failure.
 - Switching `apache -> nginx` warns when active `.htaccess` rules are detected.
 - Legacy projects using baked `dockerlab/{nginx,apache}:stable` images are safely refused.

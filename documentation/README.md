@@ -92,6 +92,8 @@ docker compose down           # توقف امن (بدون -v)
 - [مانیفست نسخه‌ها و پورت‌ها (`services.json`)](../infrastructure/services.json)
 - [اسکریپت ساخت DB و User مجزا برای MariaDB (`create-project-db.sh`)](../infrastructure/database/scripts/create-project-db.sh)
 - [اسکریپت ساخت DB و Role مجزا برای PostgreSQL (`create-project-pg-db.sh`)](../infrastructure/database/scripts/create-project-pg-db.sh)
+- [پروفایل‌های `local-db` ایزوله (`infrastructure/db-profiles/`)](../infrastructure/db-profiles/local-mariadb.yml)
+- [راهنمای آپگرید و Rollback سرویس‌های مشترک دیتابیس (MariaDB و PostgreSQL)](./operations/database-upgrade-guide.md)
 
 ### زیرساخت Nginx مستقل (Phase 2)
 - [مستندات کامل Nginx مستقل](./nginx/README.md)

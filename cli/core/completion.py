@@ -13,6 +13,7 @@ _DOCKERLAB_ROOT = Path(os.environ.get("DOCKERLAB_ROOT", str(Path(__file__).resol
 _DEFAULT_TEMPLATES = _DOCKERLAB_ROOT / "templates"
 _DEFAULT_REGISTRY = Path(os.environ.get("DOCKERLAB_REGISTRY", str(Path.home() / ".dockerlab" / "projects.json"))).expanduser()
 _PHP_EXT_MANIFEST = _DOCKERLAB_ROOT / "infrastructure" / "php" / "manifests" / "extensions.json"
+_PHP_VER_MANIFEST = _DOCKERLAB_ROOT / "infrastructure" / "php" / "manifests" / "versions.json"
 _IMAGE_POLICY_PATH = _DOCKERLAB_ROOT / "infrastructure" / "image-policy.json"
 _TAGS_CACHE_DIR = Path(os.environ.get("DOCKERLAB_CACHE_DIR", str(Path.home() / ".dockerlab" / "cache" / "tags"))).expanduser()
 
@@ -23,7 +24,7 @@ REPEATABLE_FLAGS = {"--extra-port"}
 COMMAND_FLAGS: dict[str, list[str]] = {
     "create": [
         "--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--web-tag",
-        "--db", "--database", "--mode", "--tools", "--no-start", "--dry-run", "-h", "--help",
+        "--db", "--database", "--db-version", "--mode", "--tools", "--no-start", "--dry-run", "-h", "--help",
     ],
     "register": ["-h", "--help"],
     "start": ["--tools", "-h", "--help"],
@@ -46,7 +47,7 @@ COMMAND_FLAGS: dict[str, list[str]] = {
     "images tags": ["--refresh", "--limit", "--json", "-h", "--help"],
     "web": ["-h", "--help"],
     "web switch": ["--tag", "-h", "--help"],
-    "upgrade": ["--tag", "-h", "--help"],
+    "upgrade": ["--tag", "--version", "--force", "-h", "--help"],
     "list": ["--state", "--stack", "-h", "--help"],
     "status": ["-h", "--help"],
     "logs": ["--tail", "-h", "--help"],
@@ -62,8 +63,8 @@ COMMAND_FLAGS: dict[str, list[str]] = {
     "php enable": ["-h", "--help"],
     "php disable": ["-h", "--help"],
     "php check": ["-h", "--help"],
-    "cleanup": ["--dry-run", "--execute", "--containers", "--networks", "--dangling-images", "-h", "--help"],
-    "clean": ["--dry-run", "--execute", "--containers", "--networks", "--dangling-images", "-h", "--help"],
+    "cleanup": ["--dry-run", "--execute", "--containers", "--networks", "--dangling-images", "--unused-images", "-h", "--help"],
+    "clean": ["--dry-run", "--execute", "--containers", "--networks", "--dangling-images", "--unused-images", "-h", "--help"],
     "help": ["-h", "--help"],
     "guide": ["--list", "--all", "--pager", "-h", "--help"],
     "completion": ["-h", "--help"],
@@ -200,6 +201,20 @@ def _project_webserver(entry: dict[str, Any]) -> str:
     except Exception:
         pass
     return ""
+
+
+def _load_php_versions() -> list[str]:
+    """Read supported PHP versions strictly from local versions.json (zero Docker calls)."""
+    if not _PHP_VER_MANIFEST.is_file():
+        return []
+    try:
+        data = json.loads(_PHP_VER_MANIFEST.read_text(encoding="utf-8"))
+        vers = data.get("versions") or {}
+        if isinstance(vers, dict):
+            return sorted(str(k) for k in vers.keys())
+    except Exception:
+        pass
+    return []
 
 
 def _load_php_extensions() -> list[str]:
@@ -383,6 +398,22 @@ def complete(words: list[str], cword: int) -> list[str]:
                 if ws in ("nginx", "apache"):
                     return _filter_prefix(_load_cached_tags(ws), cur)
             return []
+        if cmd == "upgrade" and prev == "--version":
+            return _filter_prefix(_load_php_versions(), cur)
+        if cmd == "create" and prev == "--db-version":
+            db_eng = ""
+            for idx, tok in enumerate(rest[:-1]):
+                if tok in ("--db", "--database") and idx + 1 < len(rest) - 1:
+                    db_eng = rest[idx + 1]
+                elif tok.startswith("--db="):
+                    db_eng = tok.split("=", 1)[1]
+                elif tok.startswith("--database="):
+                    db_eng = tok.split("=", 1)[1]
+            if not db_eng:
+                pos_only = [t for t in rest[:-1] if not t.startswith("-")]
+                if pos_only and pos_only[0] in adapters:
+                    db_eng = str(adapters[pos_only[0]].get("default_database") or "")
+            return _filter_prefix(_load_cached_tags(db_eng), cur) if db_eng in ("mariadb", "postgres") else []
         if cmd == "web" and rest and rest[0] == "switch" and prev == "--tag":
             pos_only = [t for t in rest[1:-1] if not t.startswith("-")]
             if len(pos_only) >= 2 and pos_only[1] in ("nginx", "apache"):
@@ -493,7 +524,7 @@ def complete(words: list[str], cword: int) -> list[str]:
             return _filter_prefix(topics + _filter_flags(["--list", "--all", "--pager"], used), cur)
         return _filter_prefix(_filter_flags(COMMAND_FLAGS["guide"], used), cur)
 
-    # upgrade <project> web --tag <tag>
+    # upgrade <project> <web|php> [--tag <tag> | --version <8.x> [--force]]
     if cmd == "upgrade":
         if cur.startswith("-"):
             return _filter_prefix(_filter_flags(COMMAND_FLAGS["upgrade"], used), cur)
@@ -503,7 +534,7 @@ def complete(words: list[str], cword: int) -> list[str]:
             if skip_next:
                 skip_next = False
                 continue
-            if t == "--tag":
+            if t in ("--tag", "--version"):
                 skip_next = True
                 continue
             if not t.startswith("-"):
@@ -511,7 +542,7 @@ def complete(words: list[str], cword: int) -> list[str]:
         if len(pos) == 0:
             return _filter_prefix(_ordered_project_names(_load_projects()), cur)
         if len(pos) == 1:
-            return _filter_prefix(["web"], cur)
+            return _filter_prefix(["php", "web"], cur)
         return _filter_prefix(_filter_flags(COMMAND_FLAGS["upgrade"], used), cur)
 
     # create <stack> <name> [flags...]
@@ -519,7 +550,7 @@ def complete(words: list[str], cword: int) -> list[str]:
         adapters = _load_adapters()
         pos = [t for t in rest if not t.startswith("-")]
         # Careful: tokens that are values of value-taking flags shouldn't count as positional args
-        value_flags = {"--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--web-tag", "--db", "--database", "--mode"}
+        value_flags = {"--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--web-tag", "--db", "--database", "--db-version", "--mode"}
         clean_pos: list[str] = []
         skip_next = False
         for t in rest:

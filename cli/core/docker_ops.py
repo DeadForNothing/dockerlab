@@ -12,9 +12,17 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .config import CREATE_DB_SCRIPT, CREATE_PG_DB_SCRIPT, INFRA_COMPOSE, INFRA_ENV, read_env_file, validate_sql_identifier
+from .config import CREATE_DB_SCRIPT, CREATE_PG_DB_SCRIPT, DOCKERLAB_ROOT, INFRA_COMPOSE, INFRA_ENV, read_env_file, validate_sql_identifier
 
 INFRA_CONTAINER_NAMES = {"dockerlab-mariadb", "dockerlab-redis", "dockerlab-phpmyadmin", "dockerlab-postgres"}
+PROTECTED_VOLUMES = {
+    "dockerlab_mariadb_data",
+    "dockerlab_postgres_data",
+    "dockerlab_redis_data",
+    "dockerlab_go_mod_cache",
+    "dockerlab_go_build_cache",
+    "dockerlab_cargo_cache",
+}
 
 
 def _no_proxy_opener() -> urllib.request.OpenerDirector:
@@ -222,30 +230,36 @@ def dump_database_gz(
     out_path: Path,
     *,
     db_engine: str = "mariadb",
+    db_mode: str = "shared",
+    container_name: str | None = None,
     db_user: str | None = None,
     db_password: str | None = None,
+    db_root_password: str | None = None,
 ) -> None:
     validate_sql_identifier(db_name, "database")
     infra_env = read_env_file(INFRA_ENV)
     if db_engine == "postgres":
+        target = container_name if (db_mode == "local" and container_name) else "dockerlab-postgres"
         pg_user = db_user or infra_env.get("POSTGRES_USER", "postgres")
-        pg_pass = db_password or infra_env.get("POSTGRES_PASSWORD", "")
+        pg_pass = db_password or ("" if db_mode == "local" else infra_env.get("POSTGRES_PASSWORD", ""))
         if not pg_pass:
             raise RuntimeError("Database password missing for PostgreSQL dump.")
         dump_cmd = [
             "docker", "exec", "-e", f"PGPASSWORD={pg_pass}",
-            "dockerlab-postgres", "pg_dump",
+            target, "pg_dump",
             "--clean", "--if-exists", "--no-owner", "--no-privileges",
             "-U", pg_user, "-d", db_name,
         ]
         label = "pg_dump"
     elif db_engine == "mariadb":
-        root_pass = infra_env.get("MARIADB_ROOT_PASSWORD", "")
+        target = container_name if (db_mode == "local" and container_name) else "dockerlab-mariadb"
+        root_pass = db_root_password if db_mode == "local" else infra_env.get("MARIADB_ROOT_PASSWORD", "")
         if not root_pass:
-            raise RuntimeError("MARIADB_ROOT_PASSWORD missing from infrastructure/.env.")
+            src_label = "project .env (DB_ROOT_PASSWORD)" if db_mode == "local" else "infrastructure/.env"
+            raise RuntimeError(f"MARIADB_ROOT_PASSWORD / DB_ROOT_PASSWORD missing from {src_label}.")
         dump_cmd = [
             "docker", "exec", "-e", f"MYSQL_PWD={root_pass}",
-            "dockerlab-mariadb", "mariadb-dump", "-u", "root",
+            target, "mariadb-dump", "-u", "root",
             "--single-transaction", "--routines", "--triggers", db_name,
         ]
         label = "mariadb-dump"
@@ -274,31 +288,37 @@ def restore_database_gz(
     dump_path: Path,
     *,
     db_engine: str = "mariadb",
+    db_mode: str = "shared",
+    container_name: str | None = None,
     db_user: str | None = None,
     db_password: str | None = None,
+    db_root_password: str | None = None,
 ) -> None:
     validate_sql_identifier(db_name, "database")
     if not dump_path.is_file():
         raise FileNotFoundError(f"Dump file not found: {dump_path}")
     infra_env = read_env_file(INFRA_ENV)
     if db_engine == "postgres":
+        target = container_name if (db_mode == "local" and container_name) else "dockerlab-postgres"
         pg_user = db_user or infra_env.get("POSTGRES_USER", "postgres")
-        pg_pass = db_password or infra_env.get("POSTGRES_PASSWORD", "")
+        pg_pass = db_password or ("" if db_mode == "local" else infra_env.get("POSTGRES_PASSWORD", ""))
         if not pg_pass:
             raise RuntimeError("Database password missing for PostgreSQL restore.")
         restore_cmd = [
             "docker", "exec", "-i", "-e", f"PGPASSWORD={pg_pass}",
-            "dockerlab-postgres", "psql", "-v", "ON_ERROR_STOP=1",
+            target, "psql", "-v", "ON_ERROR_STOP=1",
             "-U", pg_user, "-d", db_name,
         ]
         label = "psql restore"
     elif db_engine == "mariadb":
-        root_pass = infra_env.get("MARIADB_ROOT_PASSWORD", "")
+        target = container_name if (db_mode == "local" and container_name) else "dockerlab-mariadb"
+        root_pass = db_root_password if db_mode == "local" else infra_env.get("MARIADB_ROOT_PASSWORD", "")
         if not root_pass:
-            raise RuntimeError("MARIADB_ROOT_PASSWORD missing from infrastructure/.env.")
+            src_label = "project .env (DB_ROOT_PASSWORD)" if db_mode == "local" else "infrastructure/.env"
+            raise RuntimeError(f"MARIADB_ROOT_PASSWORD / DB_ROOT_PASSWORD missing from {src_label}.")
         restore_cmd = [
             "docker", "exec", "-i", "-e", f"MYSQL_PWD={root_pass}",
-            "dockerlab-mariadb", "mariadb", "-u", "root", db_name,
+            target, "mariadb", "-u", "root", db_name,
         ]
         label = "mariadb restore"
     else:
@@ -317,8 +337,108 @@ def restore_database_gz(
         raise RuntimeError(f"{label} failed ({proc.returncode}): {stderr.decode(errors='replace').strip()}")
 
 
+def compose_file_args(project_path: Path) -> list[str]:
+    """Build explicit `-f` args honoring COMPOSE_FILE overlays (e.g., local-db) in project .env."""
+    env = read_env_file(project_path / ".env")
+    cf_env = (env.get("COMPOSE_FILE") or "").strip()
+    args: list[str] = []
+    if cf_env:
+        sep = env.get("COMPOSE_PATH_SEPARATOR") or ":"
+        dhome = env.get("DOCKERLAB_HOME") or str(DOCKERLAB_ROOT)
+        for part in cf_env.split(sep):
+            raw = part.strip().replace("${DOCKERLAB_HOME}", dhome)
+            if not raw:
+                continue
+            p = Path(raw)
+            resolved = p if p.is_absolute() else (project_path / p)
+            args.extend(["-f", str(resolved)])
+    if not args:
+        args = ["-f", str(project_path / "compose.yml")]
+    return args
+
+
+def find_local_db_container(compose_project: str) -> str | None:
+    """Return running/existing container name for the project's local `db` service."""
+    for c in list_project_containers_by_label(compose_project):
+        if c.get("service") == "db" and c.get("name"):
+            return c["name"]
+    return None
+
+
+def local_db_status(compose_project: str) -> dict[str, str]:
+    cname = find_local_db_container(compose_project)
+    if not cname:
+        return {"container": "", "status": "absent", "health": "none"}
+    res = run_cmd(
+        ["docker", "inspect", "-f", "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", cname],
+        capture=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return {"container": cname, "status": "absent", "health": "none"}
+    st, hl = res.stdout.strip().split("|", 1)
+    return {"container": cname, "status": st, "health": hl}
+
+
+def wait_for_local_db_healthy(compose_project: str, wait_seconds: int = 60) -> str:
+    deadline = time.time() + wait_seconds
+    last: dict[str, str] = {"container": "", "status": "absent", "health": "none"}
+    while time.time() < deadline:
+        last = local_db_status(compose_project)
+        if last["health"] == "healthy" and last["container"]:
+            return last["container"]
+        time.sleep(1)
+    raise RuntimeError(f"Local database service for '{compose_project}' did not become healthy in time (status={last['status']}, health={last['health']}).")
+
+
+def remove_local_db_volume_safe(volume_name: str) -> bool:
+    """Explicitly remove ONE per-project local DB volume (strictly refuses shared/cache volumes)."""
+    v = (volume_name or "").strip()
+    if not v:
+        return False
+    if v in PROTECTED_VOLUMES or not v.startswith("dl_") or not v.endswith("_db_data"):
+        raise ValueError(f"Refusing to remove non-project or protected volume '{v}'.")
+    exists = run_cmd(["docker", "volume", "inspect", v], capture=True, check=False).returncode == 0
+    if not exists:
+        return False
+    run_cmd(["docker", "volume", "rm", v], capture=True, check=True)
+    return True
+
+
+def list_php_compose_services(project_path: Path, profile: str | None) -> list[str]:
+    """Return Compose service names in the active profile that use a `dockerlab/php:` image."""
+    cmd = [
+        "docker", "compose",
+        *compose_file_args(project_path),
+        "--project-directory", str(project_path),
+        "--env-file", str(project_path / ".env"),
+    ]
+    if profile and profile != "none":
+        for p in [x.strip() for x in profile.split(",") if x.strip()]:
+            cmd.extend(["--profile", p])
+    cmd.extend(["config", "--format", "json"])
+    res = run_cmd(cmd, cwd=project_path, capture=True, check=False)
+    if res.returncode != 0 or not res.stdout.strip():
+        return []
+    try:
+        cfg = json.loads(res.stdout)
+        out: list[str] = []
+        for sname, smeta in (cfg.get("services") or {}).items():
+            img = str((smeta or {}).get("image") or "")
+            if img.startswith("dockerlab/php:"):
+                out.append(str(sname))
+        return sorted(out)
+    except Exception:
+        return []
+
+
 def project_compose_cmd(project_path: Path, profile: str | None, args: list[str]) -> list[str]:
-    cmd = ["docker", "compose", "-f", str(project_path / "compose.yml"), "--env-file", str(project_path / ".env")]
+    cmd = [
+        "docker", "compose",
+        *compose_file_args(project_path),
+        "--project-directory", str(project_path),
+        "--env-file", str(project_path / ".env"),
+    ]
     if profile and profile != "none":
         for p in [x.strip() for x in profile.split(",") if x.strip()]:
             cmd.extend(["--profile", p])
@@ -331,7 +451,13 @@ def list_compose_profiles(project_path: Path, fallback_profiles: list[str] | Non
     found: list[str] = []
     seen: set[str] = set()
     res = run_cmd(
-        ["docker", "compose", "-f", str(project_path / "compose.yml"), "--env-file", str(project_path / ".env"), "config", "--profiles"],
+        [
+            "docker", "compose",
+            *compose_file_args(project_path),
+            "--project-directory", str(project_path),
+            "--env-file", str(project_path / ".env"),
+            "config", "--profiles",
+        ],
         cwd=project_path,
         capture=True,
         check=False,
@@ -354,7 +480,12 @@ def project_compose_cmd_all_profiles(
     args: list[str],
     extra_profiles: list[str] | None = None,
 ) -> list[str]:
-    cmd = ["docker", "compose", "-f", str(project_path / "compose.yml"), "--env-file", str(project_path / ".env")]
+    cmd = [
+        "docker", "compose",
+        *compose_file_args(project_path),
+        "--project-directory", str(project_path),
+        "--env-file", str(project_path / ".env"),
+    ]
     for p in list_compose_profiles(project_path, fallback_profiles=extra_profiles):
         cmd.extend(["--profile", p])
     cmd.extend(args)
@@ -435,10 +566,15 @@ def check_runtime_extensions(
 
 def inspect_compose_containers(project_path: Path, profile: str | None) -> list[dict[str, Any]]:
     args = ["ps", "-a", "--format", "json"]
-    # Check across all profiles if none supplied so stopped containers are always seen
-    cmd = ["docker", "compose", "-f", str(project_path / "compose.yml"), "--env-file", str(project_path / ".env")]
+    cmd = [
+        "docker", "compose",
+        *compose_file_args(project_path),
+        "--project-directory", str(project_path),
+        "--env-file", str(project_path / ".env"),
+    ]
     if profile and profile != "none":
-        cmd.extend(["--profile", profile])
+        for p in [x.strip() for x in profile.split(",") if x.strip()]:
+            cmd.extend(["--profile", p])
     cmd.extend(args)
     res = run_cmd(cmd, cwd=project_path, capture=True, check=False)
     if res.returncode != 0 or not res.stdout.strip():
@@ -503,14 +639,32 @@ def list_cleanup_candidates() -> dict[str, list[dict[str, str]]]:
     return {"containers": containers, "networks": networks, "dangling_images": dangling}
 
 
+def list_tagged_local_images() -> list[dict[str, str]]:
+    """Return all non-dangling tagged local images (repo:tag, id, size)."""
+    res = run_cmd(
+        ["docker", "images", "--format", "{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}"],
+        capture=True,
+        check=False,
+    )
+    out: list[dict[str, str]] = []
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            s = line.strip()
+            if not s or "<none>" in s:
+                continue
+            ref, iid, size = s.split("|", 2)
+            out.append({"ref": ref, "id": iid, "size": size})
+    return out
+
+
 def is_legacy_baked_web_project(project_path: Path, service_name: str) -> bool:
     """Detect older projects whose compose.yml uses baked dockerlab/{nginx,apache}:stable images."""
     compose_path = project_path / "compose.yml"
     if not compose_path.is_file():
         return True
     res = run_cmd(
-        ["docker", "compose", "-f", str(compose_path), "--env-file", str(project_path / ".env"),
-         "--profile", service_name, "config", "--format", "json"],
+        ["docker", "compose", *compose_file_args(project_path), "--project-directory", str(project_path),
+         "--env-file", str(project_path / ".env"), "--profile", service_name, "config", "--format", "json"],
         cwd=project_path,
         capture=True,
         check=False,
@@ -544,8 +698,8 @@ def run_web_config_test(
     compose_path = project_path / "compose.yml"
     env_path = project_path / ".env"
     res = run_cmd(
-        ["docker", "compose", "-f", str(compose_path), "--env-file", str(env_path),
-         "--profile", service_name, "config", "--format", "json"],
+        ["docker", "compose", *compose_file_args(project_path), "--project-directory", str(project_path),
+         "--env-file", str(env_path), "--profile", service_name, "config", "--format", "json"],
         cwd=project_path,
         capture=True,
         check=False,
