@@ -1,0 +1,36 @@
+schema_version: 1
+name: node-app
+stack: node
+domain: node-app.local
+
+runtimes:
+  node:
+    version: "24.24.0"
+    extensions: []
+
+webserver:
+  type: none
+
+# Optional extra profiles toggled from dockerlab.yml (then `dev sync` + `dev restart`):
+#   - worker   (background worker reusing node:24.24.0-alpine)
+profiles: []
+
+ports:
+  app: 3000
+
+services:
+  mariadb:
+    enabled: true
+    mode: shared
+  redis:
+    enabled: true
+    mode: shared
+    db_index: 0
+    prefix_ref: REDIS_PREFIX
+
+healthcheck:
+  path: /healthz
+
+archive:
+  dump_database: true
+  keep_last_dumps: 3

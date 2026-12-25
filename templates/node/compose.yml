@@ -1,0 +1,93 @@
+# DockerLab Modular Node.js Template (Express / Fastify / NestJS / Next.js / Nuxt / React/Vite)
+# Zero custom per-project images — reuses existing pinned node:24.24.0-alpine.
+#
+# Stop safely (NEVER pass -v): docker compose down
+
+name: ${COMPOSE_PROJECT_NAME:-dl-node-app}
+
+services:
+  app:
+    image: ${NODE_IMAGE:-node:24.24.0-alpine}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-node-app}"
+      com.dockerlab.component: "node-app"
+      com.dockerlab.type: "node"
+    environment:
+      HOME: /tmp
+      npm_config_cache: /tmp/.npm
+      NODE_ENV: development
+      PATH: /app/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${APP_CMD:-}" ]; then
+          exec sh -c "${APP_CMD}";
+        elif [ -f /app/package.json ]; then
+          exec npm run dev;
+        else
+          echo "[node] Empty mode: clone your project into src/ (and set APP_CMD/APP_INTERNAL_PORT in .env if needed). Waiting...";
+          exec sleep infinity;
+        fi
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:${APP_INTERNAL_PORT:-3000}"
+    volumes:
+      - ./src:/app
+    networks:
+      edge:
+        aliases:
+          - app
+      dockerlab-services: {}
+
+  worker:
+    image: ${NODE_IMAGE:-node:24.24.0-alpine}
+    profiles: ["worker"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app
+    restart: unless-stopped
+    depends_on:
+      - app
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-node-app}"
+      com.dockerlab.component: "worker"
+      com.dockerlab.type: "node"
+    environment:
+      HOME: /tmp
+      npm_config_cache: /tmp/.npm
+      NODE_ENV: development
+      PATH: /app/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -n "${WORKER_CMD:-}" ]; then
+          exec sh -c "${WORKER_CMD}";
+        elif [ -f /app/worker.mjs ]; then
+          exec node --env-file-if-exists=.env /app/worker.mjs;
+        else
+          echo "[node-worker] No worker.mjs or WORKER_CMD configured. Waiting...";
+          exec sleep infinity;
+        fi
+    volumes:
+      - ./src:/app
+    networks:
+      - edge
+      - dockerlab-services
+
+networks:
+  edge:
+    name: dl-edge-${PROJECT_NAME:-node-app}
+    driver: bridge
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-node-app}"
+      com.dockerlab.role: "edge"
+  # External shared services network (never removed by project `compose down`)
+  dockerlab-services:
+    external: true
+    name: dockerlab-services

@@ -80,6 +80,7 @@ docker compose down           # توقف امن (بدون -v)
 - [قالب ماژولار WordPress (`templates/wordpress/`) — تست‌شده با WP 7.2 و WooCommerce 11.4.1](../templates/wordpress/README.md)
 - [قالب ماژولار Laravel (`templates/laravel/`) — همراه پروفایل‌های اختیاری `vite` (Node 24 LTS)، `queue` و `scheduler`](../templates/laravel/README.md)
 - [قالب ماژولار Python (`templates/python/`) — FastAPI/Django/Worker روی `python:3.13.18-slim-bookworm` + `./src/.venv`](../templates/python/README.md)
+- [قالب ماژولار Node.js (`templates/node/`) — Express/Fastify/Nest/Next/Nuxt/Vite روی `node:24.24.0-alpine`](../templates/node/README.md)
 
 ### سرویس‌های مشترک (`dockerlab-infra` روی شبکه `dockerlab-services`)
 - [فایل Compose سرویس‌های مشترک (`compose.yml`)](../infrastructure/compose.yml)

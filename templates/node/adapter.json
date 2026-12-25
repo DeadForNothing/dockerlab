@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "stack": "node",
+  "description": "Modular Node.js (Express/Fastify/Nest/Next/Nuxt/Vite on Node 24 LTS)",
+  "projects_dir": "~/Projects/other",
+  "compose_file": "compose.yml",
+  "config_file": "dockerlab.yml",
+  "env_example": ".env.example",
+  "node_image": "node:24.24.0-alpine",
+  "default_runtime": {
+    "name": "node",
+    "version": "24.24.0",
+    "version_env_key": "NODE_VERSION",
+    "supported_versions": ["24.24.0"],
+    "service": "app"
+  },
+  "allowed_webservers": ["none"],
+  "default_webserver": "none",
+  "ports": [
+    {
+      "name": "app",
+      "env_key": "APP_PORT",
+      "default": 3000,
+      "primary": true
+    }
+  ],
+  "url_env_keys": [],
+  "services": {
+    "mariadb": {
+      "enabled_default": true,
+      "mode": "shared"
+    },
+    "redis": {
+      "enabled_default": true,
+      "mode": "shared",
+      "prefix_env": "REDIS_PREFIX",
+      "db_index_env": "REDIS_DATABASE"
+    }
+  },
+  "secrets": ["APP_SECRET"],
+  "modes": ["fresh", "empty"],
+  "default_mode": "fresh",
+  "healthcheck": {
+    "path": "/healthz",
+    "expected_codes": [200]
+  },
+  "hooks": {
+    "post_create": "adapter.sh post_create",
+    "sync_env": "adapter.sh sync_env",
+    "post_start": "adapter.sh post_start",
+    "install": "adapter.sh install",
+    "build": "adapter.sh build",
+    "test": "adapter.sh test",
+    "shell": "adapter.sh shell"
+  }
+}

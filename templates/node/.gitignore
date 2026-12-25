@@ -1,0 +1,21 @@
+# Secrets
+.env
+*.env
+.env.local
+.env.*.local
+!.env.example
+src/.env
+
+# Node dependencies & build outputs
+src/node_modules/
+src/dist/
+src/.next/
+src/.nuxt/
+
+# Logs, dumps & temp files
+*.log
+*.sql
+*.sql.gz
+*.tmp
+.DS_Store
+Thumbs.db
