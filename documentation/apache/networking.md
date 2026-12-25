@@ -13,7 +13,7 @@ Apache follows the same networking pattern as Nginx:
 
 ## Shared Note with Nginx
 
-If multiple PHP-FPM containers join the shared `dockerlab-proxy` network simultaneously, they can technically reach each other on port `9000` (while each project's database and Redis stay isolated on private `*-internal` networks). For strict per-project isolation, use a dedicated `dlb-edge-<project>` network containing only that project's web server (Apache or Nginx) and PHP-FPM container.
+If multiple PHP-FPM containers join the shared `dockerlab-proxy` network simultaneously, they can technically reach each other on port `9000` (while each project's database and Redis stay isolated on private `*-internal` networks). For strict per-project isolation, use a dedicated `dlab-edge-<project>` network containing only that project's web server (Apache or Nginx) and PHP-FPM container.
 
 ---
 
@@ -28,6 +28,6 @@ Apache از همان الگوی شبکه‌بندی Nginx پیروی می‌کن
 
 ## نکته معماری مشترک با Nginx
 
-اگر چندین PHP-FPM به‌طور هم‌زمان به شبکه مشترک `dockerlab-proxy` متصل شوند، از نظر فنی می‌توانند پورت `9000` یکدیگر را ببینند (گرچه دیتابیس و Redis هر پروژه روی شبکه خصوصی `*-internal` ایزوله می‌ماند). برای ایزوله‌سازی کامل بین پروژه‌ها، استفاده از شبکه اختصاصی `dlb-edge-<project>` بین Web Server (Apache یا Nginx) و PHP-FPM همان پروژه توصیه می‌شود.
+اگر چندین PHP-FPM به‌طور هم‌زمان به شبکه مشترک `dockerlab-proxy` متصل شوند، از نظر فنی می‌توانند پورت `9000` یکدیگر را ببینند (گرچه دیتابیس و Redis هر پروژه روی شبکه خصوصی `*-internal` ایزوله می‌ماند). برای ایزوله‌سازی کامل بین پروژه‌ها، استفاده از شبکه اختصاصی `dlab-edge-<project>` بین Web Server (Apache یا Nginx) و PHP-FPM همان پروژه توصیه می‌شود.
 
 </div>

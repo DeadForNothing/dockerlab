@@ -4,7 +4,7 @@
 #
 # Stop safely (NEVER pass -v): docker compose down
 
-name: ${COMPOSE_PROJECT_NAME:-dlb-python-app}
+name: ${COMPOSE_PROJECT_NAME:-dlab-python-app}
 
 services:
   app:
@@ -86,7 +86,7 @@ services:
 
 networks:
   edge:
-    name: dlb-edge-${PROJECT_NAME:-python-app}
+    name: dlab-edge-${PROJECT_NAME:-python-app}
     driver: bridge
     labels:
       com.dockerlab.managed: "true"

@@ -353,7 +353,7 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     grp.add_argument("--dry-run", action="store_true", default=True, help="Preview candidates without deleting (default)")
     grp.add_argument("--execute", action="store_true", help="Actually delete listed ephemeral items")
     p_cl.add_argument("--containers", action="store_true", help="Target stopped ephemeral managed containers")
-    p_cl.add_argument("--networks", action="store_true", help="Target empty dlb-edge-* (and legacy dl-edge-*) networks")
+    p_cl.add_argument("--networks", action="store_true", help="Target empty dlab-edge-* (and legacy dl-edge-*) networks")
     p_cl.add_argument("--dangling-images", action="store_true", help="Target dangling untagged images")
     p_cl.add_argument("--unused-images", action="store_true", help="Explicitly remove refcount=0 non-base custom images (fail-safe protected)")
     p_cl.set_defaults(func=commands.cmd_cleanup)

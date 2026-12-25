@@ -20,7 +20,7 @@ A modular local Docker development infrastructure and dependency-free multi-stac
 
 ```mermaid
 flowchart TB
-  Host["Host / Browser (127.0.0.1 only)"] --> Edge["Per-Project Edge Network (dlb-edge-&lt;name&gt;)"]
+  Host["Host / Browser (127.0.0.1 only)"] --> Edge["Per-Project Edge Network (dlab-edge-&lt;name&gt;)"]
   Edge --> Web["Official Nginx / Apache (RO config mounts, PHP-free)"]
   Edge --> App["Project Runtime (PHP / Python / Node / Go / Rust)"]
   Edge -. "optional local-db" .-> LocalDB["Per-Project DB (no host ports)"]
@@ -32,7 +32,7 @@ flowchart TB
 ```
 
 - **Shared infrastructure** lives in `infrastructure/compose.yml` (`dockerlab-infra`).
-- **Per-project runtime** isolates webservers and `local-db` containers strictly inside `dlb-edge-<project>`.
+- **Per-project runtime** isolates webservers and `local-db` containers strictly inside `dlab-edge-<project>`.
 - **Project registry** lives outside Git at `~/.dockerlab/projects.json` (atomic locked writes) to prevent port conflicts across all stacks.
 
 ## Supported Stacks

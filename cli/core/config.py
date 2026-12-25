@@ -22,12 +22,12 @@ DEFAULT_TEMPLATES_DIR = DOCKERLAB_ROOT / "templates"
 REGISTRY_PATH = Path(os.environ.get("DOCKERLAB_REGISTRY", str(Path.home() / ".dockerlab" / "projects.json"))).expanduser()
 
 # Centralized resource naming prefixes (keep legacy prefixes for backward compatibility).
-PROJECT_PREFIX = "dlb-"
-EDGE_NETWORK_PREFIX = "dlb-edge-"
-VOLUME_PREFIX = "dlb_"
-LEGACY_PROJECT_PREFIXES: tuple[str, ...] = ("dl-",)
-LEGACY_EDGE_NETWORK_PREFIXES: tuple[str, ...] = ("dl-edge-",)
-LEGACY_VOLUME_PREFIXES: tuple[str, ...] = ("dl_",)
+PROJECT_PREFIX = "dlab-"
+EDGE_NETWORK_PREFIX = "dlab-edge-"
+VOLUME_PREFIX = "dlab_"
+LEGACY_PROJECT_PREFIXES: tuple[str, ...] = ("dlb-", "dl-")
+LEGACY_EDGE_NETWORK_PREFIXES: tuple[str, ...] = ("dlb-edge-", "dl-edge-")
+LEGACY_VOLUME_PREFIXES: tuple[str, ...] = ("dlb_", "dl_")
 ALL_PROJECT_PREFIXES: tuple[str, ...] = (PROJECT_PREFIX, *LEGACY_PROJECT_PREFIXES)
 ALL_EDGE_NETWORK_PREFIXES: tuple[str, ...] = (EDGE_NETWORK_PREFIX, *LEGACY_EDGE_NETWORK_PREFIXES)
 ALL_VOLUME_PREFIXES: tuple[str, ...] = (VOLUME_PREFIX, *LEGACY_VOLUME_PREFIXES)

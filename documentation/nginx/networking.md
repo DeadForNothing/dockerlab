@@ -45,7 +45,7 @@ In real testing (Test 9), `php83` (on network A) and `php85` (on network B) coul
 ## Network Audit Note (`dockerlab-proxy` vs. Strict Isolation)
 
 - If both `site-a-fpm` and `site-b-fpm` join the shared `dockerlab-proxy` network, they can technically reach each other on port `9000` (although each project's database and Redis stay isolated on private `*-internal` networks).
-- **Stricter approach (recommended with the `dev` CLI):** create a dedicated `dlb-edge-<project>` network per project containing only Nginx/Apache and that project's PHP-FPM container. This pattern works identically for both Nginx and Apache.
+- **Stricter approach (recommended with the `dev` CLI):** create a dedicated `dlab-edge-<project>` network per project containing only Nginx/Apache and that project's PHP-FPM container. This pattern works identically for both Nginx and Apache.
 
 ---
 
@@ -92,6 +92,6 @@ docker network disconnect dockerlab-proxy my-php-fpm
 ## یافته مهم ممیزی شبکه (تفاوت `dockerlab-proxy` مشترک با ایزوله‌سازی کامل)
 
 - اگر دو کانتینر `site-a-fpm` و `site-b-fpm` هر دو هم‌زمان به شبکه مشترک `dockerlab-proxy` متصل شوند، از نظر فنی می‌توانند روی پورت `9000` یکدیگر را ببینند (هرچند دیتابیس و Redis هر پروژه روی شبکه خصوصی `*-internal` کاملاً ایزوله می‌ماند).
-- **راه‌حل سخت‌گیرانه‌تر (پیشنهادی برای CLI `dev`):** برای هر پروژه یک شبکه `dlb-edge-<project>` اختصاصی بسازید که فقط Nginx/Apache و PHP-FPM همان پروژه به آن متصل شوند. این الگو با زیرساخت Apache نیز کاملاً سازگار است.
+- **راه‌حل سخت‌گیرانه‌تر (پیشنهادی برای CLI `dev`):** برای هر پروژه یک شبکه `dlab-edge-<project>` اختصاصی بسازید که فقط Nginx/Apache و PHP-FPM همان پروژه به آن متصل شوند. این الگو با زیرساخت Apache نیز کاملاً سازگار است.
 
 </div>

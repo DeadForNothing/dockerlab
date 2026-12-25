@@ -30,7 +30,7 @@
 2. **Shared MariaDB default:** Per-project DB and user on shared MariaDB; `dockerlab.yml` allows `database.mode: dedicated` override only when required. Optional `*.sql.gz` dumps on archive; volumes are never auto-deleted.
 3. **Lifecycle semantics:** `dev stop` keeps containers for fast daily restart; `dev archive` removes ephemeral containers, vhosts, and empty edge networks while keeping source, `dockerlab.yml`, and volumes; `dev restore` rebuilds from `dockerlab.yml`, compares live `php -m` against `php.extensions`, and warns explicitly on any missing extension (DB import requires explicit flag/confirmation).
 4. **Build hashes in labels only:** Stored in `com.dockerlab.manifest.hash` rather than `-p-<hash12>` tags; at most one temporary `:prev` tag is kept during risky rebuilds.
-5. **Dual network isolation:** `dlb-edge-<project>` isolates each project's webserver ↔ PHP-FPM traffic; `dockerlab-services` connects strictly to shared infrastructure services.
+5. **Dual network isolation:** `dlab-edge-<project>` isolates each project's webserver ↔ PHP-FPM traffic; `dockerlab-services` connects strictly to shared infrastructure services.
 
 ## Shared Services Quick Commands
 
@@ -111,7 +111,7 @@ docker compose -f infrastructure/compose.yml --env-file infrastructure/.env --pr
 - در صورت انجام Rebuild ریسکی، حداکثر **یک** Tag موقت `:prev` (مثلاً `dockerlab/php:8.4-prev`) قابل نگهداری است و پس از تأیید سلامت حذف می‌شود (بدون انباشت تاریخچه).
 
 ### تصمیم ۵ — معماری شبکه دوگانه
-- **`dlb-edge-<project>`:** شبکه اختصاصی برای ارتباط وب‌سرور (Nginx یا Apache) و PHP-FPM همان پروژه (ایزوله‌سازی کامل بین پروژه‌ها و پاک‌سازی هنگام `archive`).
+- **`dlab-edge-<project>`:** شبکه اختصاصی برای ارتباط وب‌سرور (Nginx یا Apache) و PHP-FPM همان پروژه (ایزوله‌سازی کامل بین پروژه‌ها و پاک‌سازی هنگام `archive`).
 - **`dockerlab-services`:** شبکه مشترک فقط برای دسترسی به سرویس‌های مشترک (`MariaDB`، `Redis`، `phpMyAdmin`).
 
 ---
@@ -145,9 +145,9 @@ docker compose -f infrastructure/compose.yml --env-file infrastructure/.env --pr
                                 │ (only when a project is RUNNING)
 ┌───────────────────────────────▼────────────────────────────────────┐
 │  Layer 2 — Temporary Project Runtime (Ephemeral, Reproducible)     │
-│  • Container:    dlb-<project>-fpm (uses dockerlab/php:<ver>)       │
+│  • Container:    dlab-<project>-fpm (uses dockerlab/php:<ver>)       │
 │  • Vhost File:   sites/<project>.conf (Nginx or Apache)            │
-│  • Edge Network: dlb-edge-<project> (isolated per project)          │
+│  • Edge Network: dlab-edge-<project> (isolated per project)          │
 │  • Runtime Env:  XDEBUG_MODE + mounted 95-env.ini / 99-project.ini │
 └───────────────────────────────┬────────────────────────────────────┘
                                 │ (always survives stop/archive)
@@ -183,7 +183,7 @@ stateDiagram-v2
     Configured --> Deleted : dev delete (explicit confirm)
 ```
 
-| وضعیت | سورس و `dockerlab.yml` | Container PHP-FPM | Vhost فعال | شبکه `dlb-edge-<project>` | Volume دیتابیس |
+| وضعیت | سورس و `dockerlab.yml` | Container PHP-FPM | Vhost فعال | شبکه `dlab-edge-<project>` | Volume دیتابیس |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | **Created** | موجود | ندارد | ندارد | ندارد | ندارد |
 | **Configured** | موجود و معتبر | ندارد | ندارد | ندارد | ندارد |
@@ -257,7 +257,7 @@ compatibility:
 ## 7. سیاست Cleanup ایمن
 
 - حالت پیش‌فرض `dev cleanup` همیشه **`--dry-run`** است.
-- دامنه‌های مستقل: `--containers` (فقط پروژه‌های Archived)، `--networks` (فقط `dlb-edge-*` خالی)، `--images` (شامل dangling `<none>` بعد از Rebuild و `:prev` پس از تأیید سلامت)، `--cache`.
+- دامنه‌های مستقل: `--containers` (فقط پروژه‌های Archived)، `--networks` (فقط `dlab-edge-*` خالی)، `--images` (شامل dangling `<none>` بعد از Rebuild و `:prev` پس از تأیید سلامت)، `--cache`.
 - **ممنوعیت مطلق:** `docker compose down -v`، `docker volume prune`، `docker system prune --volumes` و حذف خودکار Volumeها یا فایل‌های آرشیو.
 
 ---
@@ -267,7 +267,7 @@ compatibility:
 | دستور | مسئولیت |
 | --- | --- |
 | `dev create <type> <name>` | ساخت اسکلت پروژه، `dockerlab.yml` و `.env.example` |
-| `dev start <name>` | اجرای کانتینر با `dockerlab/php:<ver>`، شبکه `dlb-edge-<name>`، بررسی `php -m` و فعال‌سازی Vhost |
+| `dev start <name>` | اجرای کانتینر با `dockerlab/php:<ver>`، شبکه `dlab-edge-<name>`، بررسی `php -m` و فعال‌سازی Vhost |
 | `dev stop <name>` | توقف کانتینرها (با حفظ کانتینر) بدون حذف Volume |
 | `dev restart <name>` | راه‌اندازی مجدد و Reload وب‌سرور |
 | `dev archive <name>` | حذف کانتینر/Vhost/شبکه edge خالی (+ Dump اختیاری `*.sql.gz` و `archive-meta.json`) |
@@ -283,7 +283,7 @@ compatibility:
 - تغییر Patch (مثل `8.4.29` → `8.4.35`): اجرای عادی همراه پیام اطلاعاتی.
 - نبود نسخه Minor PHP در آینده: توقف با هشدار صریح و پیشنهاد Rebuild از Manifest یا مهاجرت کنترل‌شده.
 - نبود یک Extension هنگام `restore`: هشدار دقیق با نام همان Extension (عدم اجرای بی‌سروصدا).
-- **ریسک باقی‌مانده:** شبکه مشترک `dockerlab-services` باید فقط به MariaDB/Redis/phpMyAdmin متصل شود و سرویس‌های هر پروژه روی `dlb-edge-<project>` ایزوله بمانند. همچنین فعلاً `infrastructure/nginx` و `infrastructure/apache` از الگوی `dockerlab-proxy` در `docker-compose.yml` استفاده می‌کنند که هنگام اتصال به شبکه `dlb-edge-<project>` به‌صورت غیرتخریبی هماهنگ می‌شوند.
+- **ریسک باقی‌مانده:** شبکه مشترک `dockerlab-services` باید فقط به MariaDB/Redis/phpMyAdmin متصل شود و سرویس‌های هر پروژه روی `dlab-edge-<project>` ایزوله بمانند. همچنین فعلاً `infrastructure/nginx` و `infrastructure/apache` از الگوی `dockerlab-proxy` در `docker-compose.yml` استفاده می‌کنند که هنگام اتصال به شبکه `dlab-edge-<project>` به‌صورت غیرتخریبی هماهنگ می‌شوند.
 
 ---
 
@@ -311,7 +311,7 @@ docker compose -f infrastructure/compose.yml --env-file infrastructure/.env --pr
 docker compose -f infrastructure/compose.yml --env-file infrastructure/.env --profile tools down
 ```
 
-- **پیشنهاد برای `WP-CLI` در آینده:** بدون Rebuild کردن Imageهای رسمی `dockerlab/php:*`، از ایمیج رسمی پین‌شده `wordpress:cli-*` به‌عنوان سرویس موقت در پروفایل `cli` یا کانتینر یک‌بارمصرف (`docker compose run --rm wpcli ...`) متصل به شبکه `dlb-edge-<project>` و `dockerlab-services` با `user: "${HOST_UID}:${HOST_GID}"` استفاده شود.
+- **پیشنهاد برای `WP-CLI` در آینده:** بدون Rebuild کردن Imageهای رسمی `dockerlab/php:*`، از ایمیج رسمی پین‌شده `wordpress:cli-*` به‌عنوان سرویس موقت در پروفایل `cli` یا کانتینر یک‌بارمصرف (`docker compose run --rm wpcli ...`) متصل به شبکه `dlab-edge-<project>` و `dockerlab-services` با `user: "${HOST_UID}:${HOST_GID}"` استفاده شود.
 - **بازبینی باقی‌مانده (در انتظار تصمیم کاربر):** فایل‌های قدیمی Profileمحور در `infrastructure/php/` و `httpd:2.4.72-alpine` (`98.4MB`) فعلاً بدون تغییر حفظ شده‌اند.
 
 > **گام بعدی واحد پیشنهادی:** **تست سناریوی سنگین‌تر `WooCommerce` روی همین قالب `templates/wordpress/`** (یا پاک‌سازی/آرشیو فایل‌های قدیمی Profileمحور در `infrastructure/php/`).

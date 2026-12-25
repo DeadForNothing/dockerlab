@@ -15,7 +15,7 @@ Path: `~/DockerLab/infrastructure/nginx/scripts/`
 | `common.sh` | Shared helpers, reads `manifests/nginx.json`, computes SHA-256 across all config files | Library |
 | `build.sh` | Builds or reuses legacy `dockerlab/nginx:stable` (`--force`, `--no-cache`, `--print-image`) | Build |
 | `inspect.sh` | Shows version, size, labels, hash comparison, no-PHP check, `nginx -t` (`--full-config` runs `nginx -T`), and related containers | Read-only |
-| `test.sh` | Runs all 10 real container tests with automatic cleanup of only its temporary resources (`dlb-nginx-test-*`) | Test |
+| `test.sh` | Runs all 10 real container tests with automatic cleanup of only its temporary resources (`dlab-nginx-test-*`) | Test |
 
 ## Examples
 
@@ -42,7 +42,7 @@ cd ~/DockerLab/infrastructure/nginx
 | `common.sh` | توابع مشترک، خواندن `manifests/nginx.json`، محاسبه SHA-256 کل تنظیمات | کتابخانه |
 | `build.sh` | ساخت یا استفاده مجدد از `dockerlab/nginx:stable` (با `--force`، `--no-cache`، `--print-image`) | Build |
 | `inspect.sh` | نمایش نسخه، حجم، Labelها، مقایسه Hash، تست نبود PHP، `nginx -t` (و با `--full-config` اجرای `nginx -T`) و کانتینرهای مرتبط | Read-only |
-| `test.sh` | اجرای کامل ۱۰ تست واقعی کانتینر با پاک‌سازی خودکار فقط منابع موقت همین تست (`dlb-nginx-test-*`) | Test |
+| `test.sh` | اجرای کامل ۱۰ تست واقعی کانتینر با پاک‌سازی خودکار فقط منابع موقت همین تست (`dlab-nginx-test-*`) | Test |
 
 ## نمونه‌ها
 

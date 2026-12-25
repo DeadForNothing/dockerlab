@@ -171,7 +171,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         "summary": "Archive project runtime (keeps source, config, and volumes)",
         "description": (
             "Optionally dumps the project's database to .dockerlab/archives/*.sql.gz (mode 0600), "
-            "removes temporary containers across all profiles and the empty dlb-edge-<name> network, "
+            "removes temporary containers across all profiles and the empty dlab-edge-<name> network, "
             "verifies teardown completed (0 containers, network removed), and writes archive-meta.json "
             "including db_engine. Source code, dockerlab.yml, and volumes are preserved."
         ),
@@ -516,7 +516,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
     "cleanup": {
         "summary": "Safe cleanup of ephemeral DockerLab resources (alias: clean)",
         "description": (
-            "Defaults to --dry-run. Reports stopped ephemeral containers, empty dlb-edge-* networks, "
+            "Defaults to --dry-run. Reports stopped ephemeral containers, empty dlab-edge-* networks, "
             "dangling images, referenced custom images (protected across running, stopped, and archived "
             "projects), and refcount=0 unused custom images. Never removes volumes or shared DBs. "
             "Pass --execute --unused-images explicitly to remove refcount=0 custom tags (fail-safe protected)."
@@ -709,13 +709,13 @@ Key rules:
 - `dev restore --restore-db <file>` verifies `db_engine` matches before restoring.
 - When `--db-version <tag>` is passed and differs from the shared default in
   `infrastructure/services.json`, DockerLab provisions an isolated per-project `local-db`
-  container (attached only to `dlb-edge-<project>`, zero host ports) via:
+  container (attached only to `dlab-edge-<project>`, zero host ports) via:
     infrastructure/db-profiles/local-mariadb.yml
     infrastructure/db-profiles/local-postgres.yml
   PostgreSQL data mount path adapts automatically:
     <= 17 -> /var/lib/postgresql/data
     >= 18 -> /var/lib/postgresql
-  MariaDB uses /var/lib/mysql. Per-project volume name: `dlb_<safe_name>_db_data`.
+  MariaDB uses /var/lib/mysql. Per-project volume name: `dlab_<safe_name>_db_data`.
   (If `--db-version` matches the shared default, `mode: shared` is used automatically.)
 - `dev archive --dump-db` and `dev snapshot` support both `shared` and `local` modes and record
   both `db_engine` and `db_mode` in metadata.
@@ -763,7 +763,7 @@ State flow: create -> configured/running <-> stopped -> archived -> restored -> 
     for fast daily restarts via `dev start <name>`.
 
 - dev archive <name> [--dump-db]
-    Removes temporary containers and the empty `dlb-edge-<name>` network (verified: 0 containers
+    Removes temporary containers and the empty `dlab-edge-<name>` network (verified: 0 containers
     left and edge network gone). Optionally writes a mode-0600 `*.sql.gz` dump and saves
     `.dockerlab/archive-meta.json` (including `db_engine`). Source code, `dockerlab.yml`, and
     all persistent volumes are preserved.
@@ -820,12 +820,12 @@ Hard safety boundaries:
 - Protected shared cache volumes:
     declared per stack via `shared_cache_volumes` (e.g. Go mod/build cache, Cargo cache)
 - Network isolation:
-    * Webservers attach only to `dlb-edge-<project>` (never directly to `dockerlab-services`).
+    * Webservers attach only to `dlab-edge-<project>` (never directly to `dockerlab-services`).
     * Published ports bind exclusively to `127.0.0.1`.
     * Localhost healthchecks bypass HTTP_PROXY / HTTPS_PROXY automatically.
 - Safe cleanup:
     `dev clean --dry-run` (default) lists stopped ephemeral managed containers, empty
-    `dlb-edge-*` (and legacy `dl-edge-*`) networks, and dangling images without deleting anything. Pass `--execute`
+    `dlab-edge-*` (and legacy `dl-edge-*`) networks, and dangling images without deleting anything. Pass `--execute`
     only after reviewing the list.
 - Secrets:
     Root `.env` and app `src/.env` (or `<SOURCE_DIR>/.env` for adopted projects) use mode 0600 and
