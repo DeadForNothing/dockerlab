@@ -1,0 +1,162 @@
+# DockerLab Modular Laravel Template (supports optional Vite / Inertia+React, Queue, Scheduler)
+# Zero custom per-project images — reuses dockerlab/php, dockerlab/nginx, dockerlab/apache,
+# and pinned official Node LTS Alpine only when `vite` profile is enabled.
+#
+# Stop safely (NEVER pass -v): docker compose down
+
+name: ${COMPOSE_PROJECT_NAME:-dl-laravel-app}
+
+services:
+  php:
+    image: dockerlab/php:${PHP_VERSION:-8.4}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /var/www/html
+    restart: unless-stopped
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-laravel-app}"
+      com.dockerlab.component: "php-fpm"
+      com.dockerlab.type: "laravel"
+    environment:
+      XDEBUG_MODE: "${XDEBUG_MODE:-off}"
+      COMPOSER_HOME: /tmp/.composer
+      # Do NOT inject DB_* or REDIS_* env vars here so Laravel's src/.env stays clean
+      # and authoritative (synced safely by `dev sync` via adapter.sh sync_env).
+    volumes:
+      - ./src:/var/www/html
+      - ./config/php-override.ini:/usr/local/etc/php/conf.d/99-project.ini:ro
+    networks:
+      edge:
+        aliases:
+          - php
+      dockerlab-services: {}
+
+  nginx:
+    image: dockerlab/nginx:stable
+    profiles: ["nginx"]
+    restart: unless-stopped
+    depends_on:
+      - php
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-laravel-app}"
+      com.dockerlab.component: "nginx"
+      com.dockerlab.type: "laravel"
+    ports:
+      - "127.0.0.1:${APP_PORT:-8083}:80"
+    volumes:
+      - ./src:/var/www/html:ro
+      - ./config/nginx-site.conf:/etc/nginx/sites/project.conf:ro
+    # Strictly isolated to project's edge network (NO access to dockerlab-services)
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  apache:
+    image: dockerlab/apache:stable
+    profiles: ["apache"]
+    restart: unless-stopped
+    depends_on:
+      - php
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-laravel-app}"
+      com.dockerlab.component: "apache"
+      com.dockerlab.type: "laravel"
+    ports:
+      - "127.0.0.1:${APP_PORT:-8083}:80"
+    volumes:
+      - ./src:/var/www/html:ro
+      - ./config/apache-site.conf:/usr/local/apache2/conf/dockerlab/sites/project.conf:ro
+    # Strictly isolated to project's edge network (NO access to dockerlab-services)
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  vite:
+    image: ${NODE_IMAGE:-node:24.24.0-alpine}
+    profiles: ["vite"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /var/www/html
+    restart: unless-stopped
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-laravel-app}"
+      com.dockerlab.component: "vite"
+      com.dockerlab.type: "laravel"
+    environment:
+      npm_config_cache: /tmp/.npm
+      HOME: /tmp
+    command: ["sh", "-c", "exec npm run dev -- --host 0.0.0.0 --port ${VITE_PORT:-5173}"]
+    ports:
+      - "127.0.0.1:${VITE_PORT:-5173}:${VITE_PORT:-5173}"
+    volumes:
+      - ./src:/var/www/html
+    # Isolated from shared DB/Redis services
+    networks:
+      - edge
+
+  queue:
+    image: dockerlab/php:${PHP_VERSION:-8.4}
+    profiles: ["queue"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /var/www/html
+    restart: unless-stopped
+    depends_on:
+      - php
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-laravel-app}"
+      com.dockerlab.component: "queue"
+      com.dockerlab.type: "laravel"
+    command: ["php", "artisan", "queue:work", "--tries=3", "--timeout=90", "--sleep=3"]
+    volumes:
+      - ./src:/var/www/html
+      - ./config/php-override.ini:/usr/local/etc/php/conf.d/99-project.ini:ro
+    networks:
+      - edge
+      - dockerlab-services
+
+  scheduler:
+    image: dockerlab/php:${PHP_VERSION:-8.4}
+    profiles: ["scheduler"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /var/www/html
+    restart: unless-stopped
+    depends_on:
+      - php
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-laravel-app}"
+      com.dockerlab.component: "scheduler"
+      com.dockerlab.type: "laravel"
+    command: ["php", "artisan", "schedule:work"]
+    volumes:
+      - ./src:/var/www/html
+      - ./config/php-override.ini:/usr/local/etc/php/conf.d/99-project.ini:ro
+    networks:
+      - edge
+      - dockerlab-services
+
+networks:
+  edge:
+    name: dl-edge-${PROJECT_NAME:-laravel-app}
+    driver: bridge
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.project: "${PROJECT_NAME:-laravel-app}"
+      com.dockerlab.role: "edge"
+  # External shared services network (never removed by project `compose down`)
+  dockerlab-services:
+    external: true
+    name: dockerlab-services

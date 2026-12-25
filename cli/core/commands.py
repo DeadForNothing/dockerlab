@@ -103,10 +103,16 @@ def _sync_project_env(
     if (adapter.get("default_runtime") or {}).get("supports_xdebug"):
         values["XDEBUG_MODE"] = existing.get("XDEBUG_MODE") or ("develop" if norm.get("xdebug") else "off")
 
-    # Webserver profile
+    # Webserver + optional extra profiles (comma-separated, deduplicated, stack-agnostic)
+    profile_list: list[str] = []
     ws = norm.get("webserver", "none")
     if ws and ws != "none":
-        values["COMPOSE_PROFILES"] = ws
+        profile_list.append(ws)
+    for ep in norm.get("profiles") or []:
+        if ep and ep != "none" and ep not in profile_list:
+            profile_list.append(ep)
+    if profile_list:
+        values["COMPOSE_PROFILES"] = ",".join(profile_list)
     elif "COMPOSE_PROFILES" in values:
         values["COMPOSE_PROFILES"] = ""
 
@@ -175,6 +181,17 @@ def _sync_project_env(
         values.update(extra_overrides)
 
     write_env_file_atomic(env_path, values, template_path=tmpl_env if tmpl_env.is_file() else None)
+    # Invoke optional stack-specific sync_env hook (e.g., updating src/.env without touching core)
+    if (adapter.get("hooks") or {}).get("sync_env"):
+        run_adapter_hook(
+            adapter, "sync_env", project_path,
+            extra_env={
+                "DL_PROJECT_NAME": name,
+                "DL_HOST_UID": str(values.get("HOST_UID", os.getuid())),
+                "DL_HOST_GID": str(values.get("HOST_GID", os.getgid())),
+            },
+            check=True,
+        )
     return values
 
 
@@ -554,9 +571,11 @@ def cmd_restart(args: Any) -> int:
     existing_containers = list_project_containers_by_label(old_compose_project)
     existing_services = {c["service"] for c in existing_containers if c.get("service")}
     target_services = list_active_services_for_profile(proj_path, profile)
+    old_set = {p.strip() for p in old_profile.split(",") if p.strip()}
+    new_set = {p.strip() for p in new_profile.split(",") if p.strip()}
     has_stale_service = bool(target_services and (existing_services - target_services))
-    if old_profile != new_profile or has_stale_service:
-        extra_p = [p for p in [old_profile, *(adapter.get("allowed_webservers") or [])] if p]
+    if old_set != new_set or has_stale_service:
+        extra_p = [p for p in [*old_set, *(adapter.get("allowed_webservers") or [])] if p]
         run_cmd(project_compose_cmd_all_profiles(proj_path, ["down", "--remove-orphans"], extra_profiles=extra_p), cwd=proj_path)
     run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d", "--force-recreate", "--remove-orphans"]), cwd=proj_path)
     entry["ports"] = ports

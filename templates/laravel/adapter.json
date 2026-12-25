@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "stack": "laravel",
+  "description": "Modular Laravel (PHP-FPM + Nginx/Apache + optional Vite/Queue/Scheduler)",
+  "projects_dir": "~/Projects/laravel",
+  "compose_file": "compose.yml",
+  "config_file": "dockerlab.yml",
+  "env_example": ".env.example",
+  "node_image": "node:24.24.0-alpine",
+  "default_runtime": {
+    "name": "php",
+    "version": "8.4",
+    "version_env_key": "PHP_VERSION",
+    "supported_versions": ["8.3", "8.4", "8.5"],
+    "service": "php",
+    "supports_xdebug": true,
+    "extensions_check_cmd": "php -m"
+  },
+  "allowed_webservers": ["nginx", "apache"],
+  "default_webserver": "nginx",
+  "ports": [
+    {
+      "name": "app",
+      "env_key": "APP_PORT",
+      "default": 8083,
+      "primary": true
+    },
+    {
+      "name": "vite",
+      "env_key": "VITE_PORT",
+      "default": 5173
+    }
+  ],
+  "url_env_keys": ["APP_URL"],
+  "services": {
+    "mariadb": {
+      "enabled_default": true,
+      "mode": "shared"
+    },
+    "redis": {
+      "enabled_default": true,
+      "mode": "shared",
+      "prefix_env": "REDIS_PREFIX",
+      "db_index_env": "REDIS_DATABASE"
+    }
+  },
+  "secrets": [],
+  "modes": ["fresh", "empty"],
+  "default_mode": "fresh",
+  "healthcheck": {
+    "path": "/up",
+    "expected_codes": [200]
+  },
+  "hooks": {
+    "post_create": "adapter.sh post_create",
+    "sync_env": "adapter.sh sync_env",
+    "post_start": "adapter.sh post_start",
+    "migrate": "adapter.sh migrate",
+    "optimize-clear": "adapter.sh optimize-clear",
+    "test": "adapter.sh test",
+    "tinker": "adapter.sh tinker",
+    "npm-build": "adapter.sh npm-build"
+  }
+}

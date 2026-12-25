@@ -1,0 +1,50 @@
+schema_version: 1
+name: laravel-app
+stack: laravel
+domain: laravel-app.local
+
+runtimes:
+  php:
+    version: "8.4"             # 8.3 | 8.4 | 8.5 (maps to dockerlab/php:<version>)
+    extensions:
+      - pdo_mysql
+      - mbstring
+      - intl
+      - zip
+      - gd
+      - bcmath
+      - pcntl
+      - redis
+    xdebug: false              # controlled via XDEBUG_MODE in root .env (off by default)
+
+webserver:
+  type: nginx                # nginx | apache
+  max_body_size: 256M
+  timeout_seconds: 300
+
+# Optional extra profiles toggled purely from dockerlab.yml (then `dev sync` + `dev restart`):
+#   - vite       (Inertia / React / Tailwind HMR dev server on VITE_PORT)
+#   - queue      (php artisan queue:work using the same dockerlab/php image)
+#   - scheduler  (php artisan schedule:work using the same dockerlab/php image)
+profiles: []
+
+ports:
+  app: 8083
+  vite: 5173
+
+services:
+  mariadb:
+    enabled: true
+    mode: shared
+  redis:
+    enabled: true
+    mode: shared
+    db_index: 0
+    prefix_ref: REDIS_PREFIX
+
+healthcheck:
+  path: /up
+
+archive:
+  dump_database: true
+  keep_last_dumps: 3

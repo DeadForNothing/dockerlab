@@ -2,7 +2,7 @@
 
 ابزار `dev` (`~/DockerLab/cli/dev`، لینک‌شده در `~/.local/bin/dev`) یک CLI ماژولار و **مستقل از استک** برای مدیریت چرخه حیات پروژه‌ها در DockerLab است. هسته CLI هیچ نام استکی را Hardcode نمی‌کند و همه استک‌ها از طریق **Adapter Manifest** (`templates/<stack>/adapter.json`) کشف می‌شوند.
 
-> در نسخه فعلی، **`wordpress`** اولین Adapter فعال است. افزودن استک‌های آینده (`laravel`, `inertia-react`, `python`, `custom`) نیازی به تغییر کد هسته ندارد.
+> در نسخه فعلی، **`wordpress`** و **`laravel`** (همراه پشتیبانی اختیاری از **`vite`** برای Inertia/React، **`queue`** و **`scheduler`**) Adapterهای فعال هستند. افزودن استک‌های آینده (`python`, `custom`) نیازی به تغییر کد هسته ندارد.
 
 ---
 

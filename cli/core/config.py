@@ -163,6 +163,10 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
             key = "mariadb" if sname == "database" else sname
             services[key] = dict(smeta)
 
+    # Optional extra Compose profiles (stack-agnostic: e.g. vite, queue, scheduler, worker)
+    raw_profiles = cfg.get("profiles")
+    extra_profiles = [str(p).strip() for p in raw_profiles if str(p).strip()] if isinstance(raw_profiles, list) else []
+
     return {
         "name": name,
         "stack": stack,
@@ -172,6 +176,7 @@ def normalize_project_config(cfg: dict[str, Any], adapter: dict[str, Any]) -> di
         "runtime_extensions": list(rt_cfg.get("extensions") or []),
         "xdebug": bool(rt_cfg.get("xdebug", False)),
         "webserver": str(ws_type),
+        "profiles": extra_profiles,
         "services": services,
         "ports": cfg.get("ports") if isinstance(cfg.get("ports"), dict) else {},
     }
