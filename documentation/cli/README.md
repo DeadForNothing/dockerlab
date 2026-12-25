@@ -41,11 +41,15 @@ dev restore <name> [--restore-db <file>] [--no-start]
 dev delete <name> --runtime-only --confirm <name>
 dev delete <name> --purge-all --confirm <name>
 
-# ابزارهای روزمره و پاک‌سازی امن
+# ابزارهای روزمره، PHP Runtime و پاک‌سازی امن
 dev logs <name> [service] [--tail 50]
 dev exec <name> <service> -- <cmd...>
 dev run <name> <hook>    # مثلاً در WordPress: dev run lycanstore cron
-dev cleanup --dry-run    # پیش‌فرض همیشه dry-run
+dev php list             # جدول Imageهای مشترک dockerlab/php:* + هش + پروژه‌های متصل
+dev php check <name>     # تطابق Extensionهای dockerlab.yml با Image واقعی
+dev php enable <ext> <name>
+dev php disable <ext> <name>
+dev clean --dry-run      # alias کوتاه برای dev cleanup (پیش‌فرض همیشه dry-run)
 dev cleanup --execute [--containers] [--networks] [--dangling-images]
 ```
 

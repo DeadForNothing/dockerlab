@@ -763,6 +763,188 @@ def cmd_run(args: Any) -> int:
     return run_adapter_hook(adapter, args.hook, proj_path, extra_env={"DL_PROJECT_NAME": args.name})
 
 
+def _load_image_php_modules(image_tag: str) -> tuple[str, set[str]]:
+    """Return (exact_php_version, lowercase_modules_set) for a dockerlab/php image."""
+    res = run_cmd(
+        [
+            "docker", "run", "--rm", "--entrypoint", "php", image_tag,
+            "-r",
+            'echo PHP_VERSION . "\\n"; foreach (get_loaded_extensions() as $e) echo strtolower($e) . "\\n";',
+        ],
+        capture=True,
+        check=True,
+    )
+    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+    return (lines[0] if lines else "unknown", set(lines[1:]))
+
+
+def _get_php_block_mut(raw_cfg: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(raw_cfg.get("runtimes"), dict) and isinstance(raw_cfg["runtimes"].get("php"), dict):
+        return raw_cfg["runtimes"]["php"]
+    if isinstance(raw_cfg.get("php"), dict):
+        return raw_cfg["php"]
+    raw_cfg.setdefault("runtimes", {})
+    raw_cfg["runtimes"]["php"] = {}
+    return raw_cfg["runtimes"]["php"]
+
+
+def cmd_php_list(args: Any) -> int:
+    from .config import INFRA_DIR
+    core_manifest = INFRA_DIR / "php" / "manifests" / "core.json"
+    ext_manifest = INFRA_DIR / "php" / "manifests" / "extensions.json"
+    core_exts = set()
+    opt_exts: list[str] = []
+    if core_manifest.is_file():
+        cdata = json.loads(core_manifest.read_text(encoding="utf-8"))
+        citems = cdata.get("extensions") or {}
+        if isinstance(citems, dict):
+            core_exts = {k.lower() for k in citems}
+        elif isinstance(citems, list):
+            for item in citems:
+                if isinstance(item, dict):
+                    core_exts.add(str(item.get("module") or item.get("name") or "").lower())
+                else:
+                    core_exts.add(str(item).lower())
+    if ext_manifest.is_file():
+        edata = json.loads(ext_manifest.read_text(encoding="utf-8"))
+        opt_exts = sorted((edata.get("extensions") or {}).keys())
+
+    # Map php versions -> registered project names (read-only)
+    bound: dict[str, list[str]] = {}
+    for pname, entry in sorted(load_registry()["projects"].items()):
+        pp = Path(entry["path"])
+        if not pp.is_dir():
+            continue
+        cfg_p = pp / "dockerlab.yml"
+        if not cfg_p.is_file():
+            continue
+        try:
+            raw = load_yaml(cfg_p)
+            pver = str((raw.get("runtimes", {}).get("php", {}) or raw.get("php", {})).get("version") or "")
+            if pver:
+                bound.setdefault(pver, []).append(pname)
+        except Exception:
+            pass
+
+    ires = run_cmd(
+        ["docker", "images", "dockerlab/php", "--format", "{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}"],
+        capture=True,
+        check=True,
+    )
+    rows = [ln.strip() for ln in ires.stdout.splitlines() if ln.strip() and "<none>" not in ln]
+    if not rows:
+        print("No dockerlab/php images found.")
+        return 0
+
+    print(f"{'IMAGE':20s} {'PHP':8s} {'SIZE':7s} {'HASH':12s} {'CORE':6s} {'EXTENSIONS':38s} PROJECTS")
+    for row in sorted(rows):
+        tag, _, size = row.split("|", 2)
+        ver_tag = tag.split(":", 1)[1] if ":" in tag else ""
+        lres = run_cmd(
+            ["docker", "inspect", tag, "--format", '{{index .Config.Labels "com.dockerlab.manifest.hash"}}'],
+            capture=True,
+            check=False,
+        )
+        mhash = (lres.stdout.strip() or "-")[:12]
+        php_ver, mods = _load_image_php_modules(tag)
+        # Count loaded core extensions (treat opcache / zend opcache synonymously)
+        core_ok = 0
+        for ce in core_exts:
+            if ce in mods or (ce == "opcache" and "zend opcache" in mods):
+                core_ok += 1
+        ext_status = ",".join(f"{e}:{'on' if e.lower() in mods else 'off'}" for e in opt_exts)
+        proj_list = bound.get(ver_tag, [])
+        proj_s = f"{len(proj_list)} ({','.join(proj_list)})" if proj_list else "0"
+        print(f"{tag:20s} {php_ver:8s} {size:7s} {mhash:12s} {core_ok}/{len(core_exts):<3d} {ext_status:38s} {proj_s}")
+    return 0
+
+
+def _project_php_version_and_modules(proj_path: Path, norm: dict[str, Any]) -> tuple[str, str, set[str]]:
+    if norm.get("runtime_name") != "php":
+        raise ValueError(f"Project '{norm['name']}' does not use a PHP runtime (runtime={norm.get('runtime_name')}).")
+    ver = norm.get("runtime_version") or "8.4"
+    image = f"dockerlab/php:{ver}"
+    php_ver, mods = _load_image_php_modules(image)
+    return image, php_ver, mods
+
+
+def cmd_php_check(args: Any) -> int:
+    _, proj_path, _, norm = _require_registered(args.name)
+    image, php_ver, mods = _project_php_version_and_modules(proj_path, norm)
+    declared = [str(e) for e in norm.get("runtime_extensions") or []]
+    missing = [e for e in declared if e.lower() not in mods and not (e.lower() == "opcache" and "zend opcache" in mods)]
+    print(f"Project: {args.name} | Image: {image} (PHP {php_ver})")
+    print(f"Declared extensions ({len(declared)}): {', '.join(declared) or '(none)'}")
+    if missing:
+        print(f"[MISSING] {', '.join(missing)}", file=sys.stderr)
+        return 1
+    print("[OK] All declared extensions are installed in the shared image.")
+    return 0
+
+
+def cmd_php_enable(args: Any) -> int:
+    ext = args.ext.strip().lower()
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    image, php_ver, mods = _project_php_version_and_modules(proj_path, norm)
+    is_present = (ext in mods) or (ext == "opcache" and "zend opcache" in mods)
+    if not is_present:
+        print(f"[ERROR] Extension '{ext}' is NOT installed in {image} (PHP {php_ver}).", file=sys.stderr)
+        print("To add it cleanly to DockerLab's shared image (never create per-project images):", file=sys.stderr)
+        print(f"  1. Add '{ext}' to ~/DockerLab/infrastructure/php/manifests/extensions.json", file=sys.stderr)
+        print(f"  2. Add installer script ~/DockerLab/infrastructure/php/extensions/{ext}.sh", file=sys.stderr)
+        print(f"  3. Rebuild the same fixed tag: ~/DockerLab/infrastructure/php/scripts/build.sh --keep-prev {norm['runtime_version']}", file=sys.stderr)
+        print(f"  4. Verify: ~/DockerLab/infrastructure/php/scripts/verify.sh", file=sys.stderr)
+        return 1
+
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    raw_cfg = load_yaml(cfg_path)
+    php_blk = _get_php_block_mut(raw_cfg)
+    cur_exts = [str(e) for e in php_blk.get("extensions") or []]
+    if ext not in {e.lower() for e in cur_exts}:
+        cur_exts.append(ext)
+        php_blk["extensions"] = cur_exts
+
+    extra_overrides: dict[str, str] = {}
+    if ext == "xdebug":
+        php_blk["xdebug"] = True
+        extra_overrides["XDEBUG_MODE"] = "develop"
+    save_yaml_atomic(cfg_path, raw_cfg)
+
+    new_norm = normalize_project_config(raw_cfg, adapter)
+    ports = dict(entry.get("ports") or {})
+    _sync_project_env(proj_path, adapter, new_norm, ports, extra_overrides=extra_overrides or None)
+    print(f"[OK] Enabled '{ext}' in {cfg_path} (already present in {image}) and synced .env (secrets preserved).")
+    if ext == "xdebug":
+        print("[INFO] Set XDEBUG_MODE=develop in .env. Run `dev restart " + args.name + "` to activate.")
+    elif ext == "redis":
+        print("[INFO] Redis client extension is ready; configure your app's cache/drop-in without overwriting custom settings.")
+    return 0
+
+
+def cmd_php_disable(args: Any) -> int:
+    ext = args.ext.strip().lower()
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    _project_php_version_and_modules(proj_path, norm)
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    raw_cfg = load_yaml(cfg_path)
+    php_blk = _get_php_block_mut(raw_cfg)
+    cur_exts = [str(e) for e in php_blk.get("extensions") or [] if str(e).lower() != ext]
+    php_blk["extensions"] = cur_exts
+    extra_overrides: dict[str, str] = {}
+    if ext == "xdebug":
+        php_blk["xdebug"] = False
+        extra_overrides["XDEBUG_MODE"] = "off"
+    save_yaml_atomic(cfg_path, raw_cfg)
+
+    new_norm = normalize_project_config(raw_cfg, adapter)
+    ports = dict(entry.get("ports") or {})
+    _sync_project_env(proj_path, adapter, new_norm, ports, extra_overrides=extra_overrides or None)
+    print(f"[OK] Disabled '{ext}' in {cfg_path} and synced .env (secrets preserved).")
+    if ext == "xdebug":
+        print("[INFO] Set XDEBUG_MODE=off in .env. Run `dev restart " + args.name + "` to apply.")
+    return 0
+
+
 def cmd_cleanup(args: Any) -> int:
     execute = bool(args.execute)
     want_all = not (args.containers or args.networks or args.dangling_images)
