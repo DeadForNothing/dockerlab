@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "description": "Core PHP extensions installed in every DockerLab PHP base image.",
+  "system_packages": {
+    "runtime": [
+      "ca-certificates",
+      "curl",
+      "git",
+      "unzip",
+      "zip",
+      "libfreetype6",
+      "libicu72",
+      "libjpeg62-turbo",
+      "libonig5",
+      "libpng16-16",
+      "libwebp7",
+      "libzip4"
+    ],
+    "build": [
+      "libfreetype6-dev",
+      "libicu-dev",
+      "libjpeg62-turbo-dev",
+      "libonig-dev",
+      "libpng-dev",
+      "libwebp-dev",
+      "libzip-dev"
+    ]
+  },
+  "extensions": [
+    {
+      "name": "pdo_mysql",
+      "module": "pdo_mysql",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "mysqli",
+      "module": "mysqli",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "mbstring",
+      "module": "mbstring",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "exif",
+      "module": "exif",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "pcntl",
+      "module": "pcntl",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "bcmath",
+      "module": "bcmath",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "gd",
+      "module": "gd",
+      "install_method": "docker-php-ext-install",
+      "configure_flags": "--with-freetype --with-jpeg --with-webp",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "zip",
+      "module": "zip",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "intl",
+      "module": "intl",
+      "install_method": "docker-php-ext-install",
+      "supported_php_versions": ["8.3", "8.4", "8.5"]
+    },
+    {
+      "name": "opcache",
+      "module": "Zend OPcache",
+      "install_method": "docker-php-ext-install-if-missing",
+      "supported_php_versions": ["8.3", "8.4", "8.5"],
+      "notes": "Installed via docker-php-ext-install on PHP 8.3/8.4; bundled in PHP 8.5 core."
+    }
+  ]
+}

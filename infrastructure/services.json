@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "project_name": "dockerlab-infra",
+  "compose_file": "infrastructure/compose.yml",
+  "network": {
+    "name": "dockerlab-services",
+    "external": true,
+    "driver": "bridge"
+  },
+  "services": {
+    "mariadb": {
+      "image": "mariadb:11.8.10",
+      "container_name": "dockerlab-mariadb",
+      "bind_host": "127.0.0.1",
+      "port": 3306,
+      "volume": "dockerlab_mariadb_data",
+      "notes": "Shared MariaDB 11.8 LTS with utf8mb4_unicode_ci; per-project database and user isolation."
+    },
+    "redis": {
+      "image": "redis:7.4.12-alpine",
+      "container_name": "dockerlab-redis",
+      "bind_host": "127.0.0.1",
+      "port": 6379,
+      "volume": "dockerlab_redis_data",
+      "notes": "Shared Redis 7.4 cache with AOF persistence, maxmemory=256mb, allkeys-lru."
+    },
+    "phpmyadmin": {
+      "image": "phpmyadmin:5.2.3-apache",
+      "container_name": "dockerlab-phpmyadmin",
+      "profile": "tools",
+      "bind_host": "127.0.0.1",
+      "port": 8091,
+      "notes": "Optional DB admin UI enabled via `--profile tools`; UPLOAD_LIMIT=256M."
+    }
+  }
+}

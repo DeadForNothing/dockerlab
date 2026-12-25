@@ -1,0 +1,7 @@
+{
+  "name": "imagick",
+  "description": "Base PHP runtime with ImageMagick extension.",
+  "extensions": [
+    "imagick"
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "component": "nginx",
+  "image": {
+    "repository": "dockerlab/nginx",
+    "tag": "stable",
+    "full_name": "dockerlab/nginx:stable"
+  },
+  "base_image": {
+    "name": "nginx:1.30.9-alpine",
+    "nginx_version": "1.30.9",
+    "digest": "sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
+  },
+  "labels": {
+    "com.dockerlab.managed": "true",
+    "com.dockerlab.component": "nginx",
+    "com.dockerlab.version": "stable"
+  },
+  "network": {
+    "shared_proxy_network": "dockerlab-proxy",
+    "external": true
+  },
+  "default_ports": {
+    "http": 8088,
+    "https": 8443,
+    "note": "Ports 80 and 8080 were occupied in WSL during initial audit; override via .env when free."
+  },
+  "capabilities": {
+    "php_included": false,
+    "php_fpm_versions": ["8.3", "8.4", "8.5"],
+    "templates": ["php-site", "static-site", "reverse-proxy"],
+    "healthcheck": "/healthz"
+  }
+}

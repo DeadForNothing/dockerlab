@@ -1,0 +1,50 @@
+# DockerLab Reusable PHP-FPM Virtual Host Template
+# Compatible with PHP 8.3, 8.4, and 8.5 (WordPress, Laravel, custom PHP).
+#
+# Required variables (replace with envsubst or sed):
+#   ${SERVER_NAME}       e.g. myproject.local
+#   ${SITE_SLUG}         e.g. myproject
+#   ${DOCUMENT_ROOT}     e.g. /var/www/html  (must match PHP-FPM container mount path!)
+#   ${PHP_FPM_HOST}      e.g. myproject-fpm  (Docker DNS service name — NO fixed IP)
+#   ${PHP_FPM_PORT}      usually 9000
+#   ${CLIENT_MAX_BODY}   e.g. 64M
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${SERVER_NAME};
+
+    # Optional HTTPS block (uncomment once local mkcert cert/key are mounted in /etc/nginx/ssl):
+    # listen 443 ssl;
+    # listen [::]:443 ssl;
+    # http2 on;
+    # ssl_certificate     /etc/nginx/ssl/${SITE_SLUG}.pem;
+    # ssl_certificate_key /etc/nginx/ssl/${SITE_SLUG}-key.pem;
+    # include /etc/nginx/dockerlab/snippets/ssl-params.conf;
+
+    root ${DOCUMENT_ROOT};
+    index index.php index.html;
+
+    client_max_body_size ${CLIENT_MAX_BODY};
+
+    access_log /var/log/nginx/${SITE_SLUG}.access.log main;
+    error_log  /var/log/nginx/${SITE_SLUG}.error.log warn;
+
+    # Docker embedded DNS so stopped/restarted upstreams never crash Nginx
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $php_upstream "${PHP_FPM_HOST}:${PHP_FPM_PORT}";
+
+    include /etc/nginx/dockerlab/snippets/security-headers.conf;
+    include /etc/nginx/dockerlab/snippets/gzip.conf;
+    # MUST precede `location ~ \.php$` so uploads/storage PHP execution is denied first
+    include /etc/nginx/dockerlab/snippets/deny-hidden-files.conf;
+    include /etc/nginx/dockerlab/snippets/cache-static.conf;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ [^/]\.php(/|$) {
+        include /etc/nginx/dockerlab/snippets/fastcgi-php.conf;
+    }
+}

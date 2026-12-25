@@ -1,0 +1,14 @@
+README.md
+scripts/
+sites/
+ssl/
+logs/
+.env
+.env.*
+.git
+.gitignore
+*.key
+*.pem
+*.crt
+*.pfx
+*.log

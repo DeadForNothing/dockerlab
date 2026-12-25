@@ -1,0 +1,21 @@
+# Secrets
+.env
+*.env
+.env.local
+.env.*.local
+!.env.example
+
+# WordPress runtime / heavy / generated artifacts
+src/wp-content/uploads/
+src/wp-content/cache/
+src/wp-content/upgrade/
+src/wp-content/debug.log
+src/wp-config.php
+
+# Logs, dumps & temp files
+*.log
+*.sql
+*.sql.gz
+*.tmp
+.DS_Store
+Thumbs.db

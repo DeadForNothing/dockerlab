@@ -1,0 +1,30 @@
+# DockerLab Standard Project Configuration Example
+# Resolve the PHP image using:
+#   ./scripts/resolve-profile.sh --config examples/project-config.example.yaml
+# Build (or reuse cached) PHP image using:
+#   ./scripts/build-profile.sh --config examples/project-config.example.yaml
+
+project:
+  name: lycanstore
+  type: wordpress
+
+php:
+  version: "8.3"
+
+  # Set profile to a named profile (e.g., wordpress, development, full, woocommerce)
+  # or "custom" when specifying extensions explicitly below.
+  profile: custom
+
+  # Optional/development extensions required by this project.
+  # Note: the "redis" PHP extension is independent of the Redis server service below.
+  extensions:
+    - redis
+    - imagick
+
+webserver:
+  type: nginx
+
+services:
+  database: true
+  redis: true
+  phpmyadmin: true

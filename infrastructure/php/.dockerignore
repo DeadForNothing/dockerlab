@@ -1,0 +1,9 @@
+README.md
+Dockerfile.profile
+scripts/
+profiles/
+examples/
+.git
+.gitignore
+*.log
+*.tmp

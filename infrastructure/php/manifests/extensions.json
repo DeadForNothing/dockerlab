@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "description": "Central registry of DockerLab PHP extensions (optional and development). Core extensions live in manifests/core.json.",
+  "extensions": {
+    "redis": {
+      "name": "redis",
+      "type": "optional",
+      "description": "PhpRedis client extension for connecting PHP to a Redis server (independent of Redis server container).",
+      "installer": "redis.sh",
+      "install_method": "pecl",
+      "version": "6.4.0",
+      "version_source": "pecl.php.net/rest/r/redis/latest.txt (min PHP 7.4.0; verified 2026-12-25)",
+      "system_dependencies": {
+        "build": [],
+        "runtime": []
+      },
+      "enable_method": "docker-php-ext-enable redis",
+      "verification": {
+        "module": "redis",
+        "php_check": "exit(extension_loaded('redis') && class_exists('Redis') ? 0 : 1);"
+      },
+      "supported_php_versions": ["8.3", "8.4", "8.5"],
+      "status": "supported",
+      "depends_on": []
+    },
+    "imagick": {
+      "name": "imagick",
+      "type": "optional",
+      "description": "ImageMagick PHP extension for image processing (WordPress, WooCommerce, media apps).",
+      "installer": "imagick.sh",
+      "install_method": "pecl",
+      "version": "3.8.1",
+      "version_source": "pecl.php.net/rest/r/imagick/latest.txt (min PHP 5.6.0, includes PHP 8.5 compile fix; verified 2026-12-25)",
+      "system_dependencies": {
+        "build": [
+          "libmagickwand-dev"
+        ],
+        "runtime": [
+          "libmagickwand-6.q16-6",
+          "libmagickcore-6.q16-6",
+          "libmagickcore-6.q16-6-extra",
+          "imagemagick-6-common"
+        ]
+      },
+      "enable_method": "docker-php-ext-enable imagick",
+      "verification": {
+        "module": "imagick",
+        "php_check": "$i = new Imagick(); $v = Imagick::getVersion(); $f = $i->queryFormats(); exit((!empty($v['versionString']) && count($f) > 0) ? 0 : 1);"
+      },
+      "supported_php_versions": ["8.3", "8.4", "8.5"],
+      "status": "supported",
+      "depends_on": []
+    },
+    "soap": {
+      "name": "soap",
+      "type": "optional",
+      "description": "SOAP client/server extension compiled from PHP bundled source.",
+      "installer": "soap.sh",
+      "install_method": "docker-php-ext-install",
+      "version": "bundled",
+      "version_source": "Official PHP source tree inside php:<version>-fpm-bookworm",
+      "system_dependencies": {
+        "build": [
+          "libxml2-dev"
+        ],
+        "runtime": [
+          "libxml2"
+        ]
+      },
+      "enable_method": "docker-php-ext-install (auto-enabled)",
+      "verification": {
+        "module": "soap",
+        "php_check": "exit(extension_loaded('soap') && class_exists('SoapClient') ? 0 : 1);"
+      },
+      "supported_php_versions": ["8.3", "8.4", "8.5"],
+      "status": "supported",
+      "depends_on": []
+    },
+    "xdebug": {
+      "name": "xdebug",
+      "type": "development",
+      "description": "Xdebug debugger and profiler (Zend extension). Defaults to xdebug.mode=off with trigger support so runtime stays fast until enabled.",
+      "installer": "xdebug.sh",
+      "install_method": "pecl",
+      "version": "3.5.3",
+      "version_source": "pecl.php.net/rest/r/xdebug/latest.txt (PHP 8.0.0..8.5.99; verified 2026-12-25)",
+      "system_dependencies": {
+        "build": [],
+        "runtime": []
+      },
+      "enable_method": "docker-php-ext-enable xdebug (zend_extension)",
+      "verification": {
+        "module": "xdebug",
+        "php_check": "exit(extension_loaded('xdebug') && function_exists('xdebug_info') ? 0 : 1);"
+      },
+      "supported_php_versions": ["8.3", "8.4", "8.5"],
+      "status": "supported",
+      "depends_on": []
+    }
+  }
+}

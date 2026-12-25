@@ -1,0 +1,60 @@
+# DockerLab Reusable Apache PHP-FPM Virtual Host Template
+# Compatible with PHP 8.3, 8.4, and 8.5 (WordPress, Laravel, custom PHP, .htaccess).
+#
+# Variables:
+#   ${SERVER_NAME}       e.g. myproject.local
+#   ${SITE_SLUG}         e.g. myproject
+#   ${DOCUMENT_ROOT}     e.g. /var/www/myproject  (MUST match PHP-FPM container mount path!)
+#   ${PHP_FPM_HOST}      e.g. myproject-fpm       (Docker DNS service name — NO fixed IP)
+#   ${PHP_FPM_PORT}      usually 9000
+#   ${CLIENT_MAX_BODY}   bytes, e.g. 67108864 (64M)
+
+<VirtualHost *:80>
+    ServerName ${SERVER_NAME}
+    DocumentRoot "${DOCUMENT_ROOT}"
+
+    DirectoryIndex index.php index.html
+    LimitRequestBody ${CLIENT_MAX_BODY}
+
+    # Per-site logs (written to /usr/local/apache2/logs/ — mountable or inspectable)
+    CustomLog "/usr/local/apache2/logs/${SITE_SLUG}.access.log" combined_host
+    ErrorLog  "/usr/local/apache2/logs/${SITE_SLUG}.error.log"
+
+    # Forward HTTPS state if terminated upstream
+    SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+
+    # Do not reuse stale connections/IPs so recreated PHP-FPM containers resolve automatically
+    ProxyErrorOverride Off
+    <Proxy "fcgi://${PHP_FPM_HOST}:${PHP_FPM_PORT}">
+        ProxySet disablereuse=on connectiontimeout=15 timeout=120
+    </Proxy>
+
+    Include conf/dockerlab/snippets/security-headers.conf
+    Include conf/dockerlab/snippets/cache-static.conf
+
+    <Directory "${DOCUMENT_ROOT}">
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+
+        # Route PHP requests via FastCGI only if the target file exists
+        <FilesMatch "\.php$">
+            <If "-f %{REQUEST_FILENAME}">
+                SetHandler "proxy:fcgi://${PHP_FPM_HOST}:${PHP_FPM_PORT}"
+            </If>
+        </FilesMatch>
+    </Directory>
+
+    # Include deny rules AFTER Directory block so LocationMatch takes precedence over .htaccess
+    Include conf/dockerlab/snippets/deny-hidden-files.conf
+</VirtualHost>
+
+# Optional HTTPS VirtualHost (uncomment once local mkcert cert/key are mounted in /usr/local/apache2/ssl):
+# <VirtualHost *:443>
+#     ServerName ${SERVER_NAME}
+#     DocumentRoot "${DOCUMENT_ROOT}"
+#     SSLEngine on
+#     SSLCertificateFile    "/usr/local/apache2/ssl/${SITE_SLUG}.pem"
+#     SSLCertificateKeyFile "/usr/local/apache2/ssl/${SITE_SLUG}-key.pem"
+#     ...
+# </VirtualHost>

@@ -1,0 +1,7 @@
+{
+  "name": "redis",
+  "description": "Base PHP runtime with PhpRedis extension.",
+  "extensions": [
+    "redis"
+  ]
+}

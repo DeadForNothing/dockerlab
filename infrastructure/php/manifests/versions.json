@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "registry": "dockerlab/php",
+  "base_variant": "fpm-bookworm",
+  "default_version": "8.4",
+  "composer": {
+    "image": "composer:2.11",
+    "version": "2.11"
+  },
+  "versions": {
+    "8.3": {
+      "base_image": "php:8.3-fpm-bookworm",
+      "base_tag": "8.3-base",
+      "status": "supported",
+      "notes": "PHP 8.3 FPM on Debian 12 (Bookworm)"
+    },
+    "8.4": {
+      "base_image": "php:8.4-fpm-bookworm",
+      "base_tag": "8.4-base",
+      "status": "supported",
+      "notes": "PHP 8.4 FPM on Debian 12 (Bookworm)"
+    },
+    "8.5": {
+      "base_image": "php:8.5-fpm-bookworm",
+      "base_tag": "8.5-base",
+      "status": "supported",
+      "notes": "PHP 8.5 FPM on Debian 12 (Bookworm); Zend OPcache is bundled into core"
+    }
+  }
+}

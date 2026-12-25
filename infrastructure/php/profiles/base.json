@@ -1,0 +1,5 @@
+{
+  "name": "base",
+  "description": "Base PHP runtime with core extensions and Composer only.",
+  "extensions": []
+}

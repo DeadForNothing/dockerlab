@@ -1,0 +1,46 @@
+schema_version: 1
+
+project:
+  name: wp-app
+  type: wordpress
+  domain: wp-app.local
+  root: ./src
+
+php:
+  version: "8.5"             # 8.3 | 8.4 | 8.5 (maps to dockerlab/php:<version>)
+  extensions:                # verified against `php -m` on start/restore
+    - mysqli
+    - pdo_mysql
+    - mbstring
+    - exif
+    - gd
+    - zip
+    - intl
+    - imagick
+    - redis
+    - soap
+  xdebug: false              # controlled via XDEBUG_MODE in .env (off by default)
+  env_profile: development
+  ini_overrides: ./config/php-override.ini
+
+webserver:
+  type: nginx                # nginx | apache (selected via COMPOSE_PROFILES in .env)
+  max_body_size: 256M
+  timeout_seconds: 300
+
+services:
+  database:
+    enabled: true
+    mode: shared             # shared (default) | dedicated (optional override)
+    engine: mariadb
+    version: "11.8.10"
+    env_ref: DB_PASSWORD     # secret lives only in local .env — NEVER in Git
+  redis:
+    enabled: true
+    mode: shared
+    db_index: 0
+    prefix_ref: REDIS_PREFIX
+
+archive:
+  dump_database: true
+  keep_last_dumps: 3

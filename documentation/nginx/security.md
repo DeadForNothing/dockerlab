@@ -1,0 +1,13 @@
+# امنیت Nginx در DockerLab
+
+تنظیمات امنیتی پیش‌فرض طوری طراحی شده‌اند که هم محافظت واقعی ایجاد کنند و هم پروژه‌های **WordPress** و **Laravel** را خراب نکنند:
+
+- **`server_tokens off`** و **`autoindex off`**: جلوگیری از افشای نسخه Nginx و فهرست‌کردن فایل‌های پوشه.
+- **حذف `X-Powered-By`** در `config/fastcgi.conf`.
+- **مسدودسازی فایل‌های مخفی و حساس (`snippets/deny-hidden-files.conf`)**: `.env`، `.git` (و `/.git/config`)، `.htaccess`، `.sql`، `.bak`، `composer.json`، `composer.lock`، `wp-config.php`، `wp-config-sample.php`، `wp-config-docker.php`، `artisan` (با استثنای `.well-known`).
+- **مسدودسازی اجرای PHP در پوشه‌های آپلود**: مسیرهای `/uploads/`، `/files/` و `/storage/app/public/` برای فایل‌های `.php` (حتی با پسوند `PATH_INFO` مثل `/uploads/shell.php/x`) پاسخ `403` می‌دهند.
+- **Order-safe:** در `php-site.conf.template` ابتدا `deny-hidden-files.conf` و سپس `location ~ \.php$` قرار دارد تا درخواست‌های خطرناک هرگز به PHP-FPM نرسند.
+- **Headerهای امنیتی (`snippets/security-headers.conf`)**: `X-Content-Type-Options: nosniff`، `X-Frame-Options: SAMEORIGIN`، `Referrer-Policy` و `Permissions-Policy`.
+- **Catch-all 404:** درخواست با `Host` ناشناس پاسخ `404` می‌گیرد و به سایت دیگری Route نمی‌شود.
+- **محدودیت حجم درخواست:** پیش‌فرض `client_max_body_size 64M` (قابل تنظیم در هر Virtual Host).
+- **بلاک‌کردن `HTTP_PROXY` (محافظت httpoxy):** در `snippets/fastcgi-php.conf`.

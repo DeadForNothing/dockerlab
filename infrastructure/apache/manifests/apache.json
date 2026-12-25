@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "component": "apache",
+  "image": {
+    "repository": "dockerlab/apache",
+    "tag": "stable",
+    "full_name": "dockerlab/apache:stable"
+  },
+  "base_image": {
+    "name": "httpd:2.4.72-alpine",
+    "apache_version": "2.4.72",
+    "digest": "sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34"
+  },
+  "labels": {
+    "com.dockerlab.managed": "true",
+    "com.dockerlab.component": "apache",
+    "com.dockerlab.version": "stable"
+  },
+  "network": {
+    "shared_proxy_network": "dockerlab-proxy",
+    "external": true
+  },
+  "default_ports": {
+    "http": 8082,
+    "https": 8444,
+    "note": "Selected to coexist cleanly alongside DockerLab Nginx (8088/8443) and occupied WSL ports (80/8080)."
+  },
+  "capabilities": {
+    "php_included": false,
+    "php_fpm_versions": ["8.3", "8.4", "8.5"],
+    "mpm": "event",
+    "templates": ["php-site", "static-site", "reverse-proxy"],
+    "healthcheck": "/healthz"
+  }
+}

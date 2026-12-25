@@ -1,0 +1,7 @@
+{
+  "name": "wordpress",
+  "description": "Standard WordPress runtime profile with ImageMagick support.",
+  "extensions": [
+    "imagick"
+  ]
+}

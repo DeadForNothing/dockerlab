@@ -1,0 +1,10 @@
+.env
+logs/
+*.log
+ssl/*.key
+ssl/*.pem
+ssl/*.crt
+ssl/*.pfx
+ssl/*.p12
+ssl/*.csr
+sites/*.conf

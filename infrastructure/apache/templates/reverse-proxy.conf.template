@@ -1,0 +1,35 @@
+# DockerLab Reusable Apache Reverse Proxy Virtual Host Template
+# Supports HTTP, forwarded headers, WebSocket upgrade, and dynamic DNS.
+#
+# Variables:
+#   ${SERVER_NAME}       e.g. app.local
+#   ${SITE_SLUG}         e.g. app
+#   ${UPSTREAM_HOST}     e.g. app-service  (Docker DNS name — NO fixed IP)
+#   ${UPSTREAM_PORT}     e.g. 3000
+#   ${CLIENT_MAX_BODY}   bytes, e.g. 67108864 (64M)
+
+<VirtualHost *:80>
+    ServerName ${SERVER_NAME}
+    LimitRequestBody ${CLIENT_MAX_BODY}
+
+    CustomLog "/usr/local/apache2/logs/${SITE_SLUG}.access.log" combined_host
+    ErrorLog  "/usr/local/apache2/logs/${SITE_SLUG}.error.log"
+
+    Include conf/dockerlab/snippets/security-headers.conf
+    Include conf/dockerlab/snippets/deny-hidden-files.conf
+
+    ProxyPreserveHost On
+    ProxyRequests Off
+    ProxyTimeout 120
+    RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"
+    RequestHeader set X-Forwarded-Port  "expr=%{SERVER_PORT}"
+
+    # WebSocket upgrade support
+    RewriteEngine On
+    RewriteCond %{HTTP:Upgrade} =websocket [NC]
+    RewriteCond %{HTTP:Connection} upgrade [NC]
+    RewriteRule ^/(.*) ws://${UPSTREAM_HOST}:${UPSTREAM_PORT}/$1 [P,L]
+
+    ProxyPass / http://${UPSTREAM_HOST}:${UPSTREAM_PORT}/ disablereuse=on connectiontimeout=15 timeout=120
+    ProxyPassReverse / http://${UPSTREAM_HOST}:${UPSTREAM_PORT}/
+</VirtualHost>

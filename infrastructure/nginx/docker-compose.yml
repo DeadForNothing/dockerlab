@@ -1,0 +1,40 @@
+services:
+  nginx:
+    image: ${NGINX_IMAGE:-dockerlab/nginx:stable}
+    container_name: dockerlab-nginx
+    restart: unless-stopped
+
+    labels:
+      com.dockerlab.managed: "true"
+      com.dockerlab.component: "nginx"
+      com.dockerlab.role: "proxy"
+
+    ports:
+      - "${NGINX_BIND_HOST:-127.0.0.1}:${NGINX_HTTP_PORT:-8088}:80"
+      - "${NGINX_BIND_HOST:-127.0.0.1}:${NGINX_HTTPS_PORT:-8443}:443"
+
+    volumes:
+      - ./sites:/etc/nginx/sites:ro
+      - ./ssl:/etc/nginx/ssl:ro
+      # Mount project source directories here at the EXACT same path used by PHP-FPM,
+      # e.g.:
+      # - /home/alireza/projects/site-a:/var/www/site-a:ro
+
+    networks:
+      - dockerlab-proxy
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+networks:
+  # External shared proxy network so `docker compose down` on Nginx never removes
+  # a network currently used by project containers.
+  # Create once with:
+  #   docker network create --label com.dockerlab.managed=true --label com.dockerlab.component=proxy dockerlab-proxy
+  dockerlab-proxy:
+    external: true
+    name: ${NGINX_PROXY_NETWORK:-dockerlab-proxy}

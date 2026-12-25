@@ -1,0 +1,33 @@
+# DockerLab Reusable Apache Static Website Virtual Host Template
+# Suitable for HTML, CSS, JavaScript, and optional SPA fallback.
+#
+# Variables:
+#   ${SERVER_NAME}       e.g. docs.local
+#   ${SITE_SLUG}         e.g. docs
+#   ${DOCUMENT_ROOT}     e.g. /var/www/docs
+
+<VirtualHost *:80>
+    ServerName ${SERVER_NAME}
+    DocumentRoot "${DOCUMENT_ROOT}"
+
+    DirectoryIndex index.html index.htm
+
+    CustomLog "/usr/local/apache2/logs/${SITE_SLUG}.access.log" combined_host
+    ErrorLog  "/usr/local/apache2/logs/${SITE_SLUG}.error.log"
+
+    Include conf/dockerlab/snippets/security-headers.conf
+    Include conf/dockerlab/snippets/cache-static.conf
+
+    <Directory "${DOCUMENT_ROOT}">
+        Options -Indexes +FollowSymLinks
+        AllowOverride None
+        Require all granted
+    </Directory>
+
+    # Static sites never serve or execute PHP files
+    <FilesMatch "\.php$">
+        Require all denied
+    </FilesMatch>
+
+    Include conf/dockerlab/snippets/deny-hidden-files.conf
+</VirtualHost>

@@ -1,0 +1,11 @@
+{
+  "name": "development",
+  "description": "Development runtime profile with Redis, Imagick, and Xdebug. NOT intended for production.",
+  "development_profile": true,
+  "production_safe": false,
+  "extensions": [
+    "redis",
+    "imagick",
+    "xdebug"
+  ]
+}

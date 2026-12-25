@@ -1,0 +1,34 @@
+# DockerLab Reusable Static Website Virtual Host Template
+# Suitable for HTML, CSS, JavaScript, and optional SPA fallback.
+#
+# Variables:
+#   ${SERVER_NAME}       e.g. docs.local
+#   ${SITE_SLUG}         e.g. docs
+#   ${DOCUMENT_ROOT}     e.g. /var/www/docs
+#   ${TRY_FILES_FALLBACK}  "=404" for classic static site, or "/index.html" for SPA
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${SERVER_NAME};
+
+    root ${DOCUMENT_ROOT};
+    index index.html index.htm;
+
+    access_log /var/log/nginx/${SITE_SLUG}.access.log main;
+    error_log  /var/log/nginx/${SITE_SLUG}.error.log warn;
+
+    include /etc/nginx/dockerlab/snippets/security-headers.conf;
+    include /etc/nginx/dockerlab/snippets/gzip.conf;
+    include /etc/nginx/dockerlab/snippets/deny-hidden-files.conf;
+    include /etc/nginx/dockerlab/snippets/cache-static.conf;
+
+    location / {
+        try_files $uri $uri/ ${TRY_FILES_FALLBACK};
+    }
+
+    # Static sites never execute PHP
+    location ~ \.php$ {
+        deny all;
+    }
+}

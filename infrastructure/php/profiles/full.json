@@ -1,0 +1,8 @@
+{
+  "name": "full",
+  "description": "Development Full runtime profile: automatically includes every supported extension from manifests/extensions.json compatible with the target PHP version. NOT intended for production (includes Xdebug).",
+  "include_all_supported": true,
+  "development_profile": true,
+  "production_safe": false,
+  "extensions": []
+}

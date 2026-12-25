@@ -1,0 +1,27 @@
+# DockerLab - Shared MariaDB Configuration (Local Development)
+# Optimized for WordPress / WooCommerce and PHP applications.
+
+[mysqld]
+# Character set & collation
+character-set-server = utf8mb4
+collation-server     = utf8mb4_unicode_ci
+
+# Packets & connections
+max_allowed_packet   = 64M
+max_connections      = 100
+skip-name-resolve    = 1
+
+# InnoDB tuning (balanced for local dev WSL2 memory)
+innodb_buffer_pool_size        = 256M
+innodb_log_file_size           = 64M
+innodb_flush_log_at_trx_commit = 2
+innodb_file_per_table          = 1
+
+# Keep logs lean for local dev
+slow_query_log = 0
+
+[mysql]
+default-character-set = utf8mb4
+
+[client]
+default-character-set = utf8mb4
