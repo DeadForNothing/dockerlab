@@ -81,7 +81,7 @@ PY
                 WP_URL="https://wordpress.org/latest.tar.gz"
                 echo "[wordpress] Downloading latest stable WordPress into ${PROJ}/src ..."
             fi
-            TMP_TAR="$(mktemp /tmp/dl-wp-XXXXXX.tar.gz)"
+            TMP_TAR="$(mktemp /tmp/dlb-wp-XXXXXX.tar.gz)"
             trap 'rm -f "${TMP_TAR}"' EXIT
             if ! curl -fsSL "${WP_URL}" -o "${TMP_TAR}"; then
                 echo "[ERROR] Failed to download WordPress from ${WP_URL} (version not found or network error)." >&2

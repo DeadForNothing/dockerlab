@@ -17,6 +17,8 @@ import yaml
 
 from .adapters import discover_adapters, get_adapter
 from .config import (
+    PROJECT_PREFIX,
+    default_compose_project_name,
     generate_secret,
     load_yaml,
     normalize_project_config,
@@ -433,7 +435,7 @@ def cmd_adopt(args: Any) -> int:
         if git_src:
             staging_root = Path.home() / ".dockerlab" / "tmp"
             staging_root.mkdir(parents=True, exist_ok=True)
-            staging_dir = Path(tempfile.mkdtemp(prefix="dl-adopt-", dir=str(staging_root)))
+            staging_dir = Path(tempfile.mkdtemp(prefix=f"{PROJECT_PREFIX}adopt-", dir=str(staging_root)))
             clone_dest = staging_dir / "src"
             clone_cmd = ["git", "clone"]
             if args.branch:
@@ -734,7 +736,7 @@ def cmd_adopt(args: Any) -> int:
     if import_db_path and db_name:
         local_cname: str | None = None
         if db_mode == "local":
-            compose_project = env.get("COMPOSE_PROJECT_NAME") or (name if name.startswith("dl-") else f"dl-{name}")
+            compose_project = env.get("COMPOSE_PROJECT_NAME") or default_compose_project_name(name)
             st_loc = local_db_status(compose_project)
             if st_loc["health"] != "healthy":
                 run_cmd(project_compose_cmd(proj_path, env.get("COMPOSE_PROFILES") or None, ["up", "-d", "db"]), cwd=proj_path)

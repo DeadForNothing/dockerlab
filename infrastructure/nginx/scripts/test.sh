@@ -11,7 +11,7 @@ IMAGE_NAME="$(manifest_field image.full_name)"
 PASS=0
 FAIL=0
 RUN_ID="$$"
-PREFIX="dl-nginx-test-${RUN_ID}"
+PREFIX="dlb-nginx-test-${RUN_ID}"
 
 TMP_DIR="$(mktemp -d)"
 NET_A="${PREFIX}-net-a"

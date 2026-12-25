@@ -15,11 +15,13 @@ from .adapters import discover_adapters, get_adapter, run_adapter_hook
 from .config import (
     DOCKERLAB_ROOT,
     INFRA_ENV,
+    default_compose_project_name,
     generate_secret,
     load_yaml,
     normalize_project_config,
     port_required_for_profiles,
     read_env_file,
+    resolve_edge_network_name,
     resolve_source_dir,
     sanitize_sql_name,
     save_yaml_atomic,
@@ -93,7 +95,7 @@ def _require_registered(name: str) -> tuple[dict[str, Any], Path, dict[str, Any]
 
 
 def _default_compose_project_name(project_name: str) -> str:
-    return project_name if project_name.startswith("dl-") else f"dl-{project_name}"
+    return default_compose_project_name(project_name)
 
 
 def _sync_project_env(
@@ -860,7 +862,7 @@ def cmd_archive(args: Any) -> int:
     entry, proj_path, adapter, norm = _require_registered(args.name)
     env = read_env_file(proj_path / ".env")
     compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
-    edge_network = f"dl-edge-{args.name}"
+    edge_network = resolve_edge_network_name(proj_path, args.name, env)
     archive_dir = proj_path / ".dockerlab" / "archives"
     archive_dir.mkdir(parents=True, exist_ok=True)
     dump_file: str | None = None
@@ -1011,7 +1013,7 @@ def cmd_delete(args: Any) -> int:
     db_mode = norm.get("db_mode") or env.get("DB_MODE") or ("none" if db_engine == "none" else "shared")
     local_vol = (env.get("LOCAL_DB_VOLUME") or "").strip() if db_mode == "local" else ""
     compose_project = env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
-    edge_network = f"dl-edge-{args.name}"
+    edge_network = resolve_edge_network_name(proj_path, args.name, env)
     extra_p = [p for p in [env.get("COMPOSE_PROFILES", ""), *(adapter.get("allowed_webservers") or [])] if p]
 
     if args.runtime_only:
@@ -1913,7 +1915,7 @@ def cmd_web_switch(args: Any, _healthcheck_fn: Any = None) -> int:
 
     # Config Test Gate BEFORE touching live project config or containers
     cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
-    edge_net = f"dl-edge-{args.name}"
+    edge_net = resolve_edge_network_name(proj_path, args.name)
     ok_cfg, cfg_out = run_web_config_test(proj_path, target_ws, target_image, edge_network=edge_net)
     if not ok_cfg:
         raise RuntimeError(f"Config test failed for '{target_image}' (no live changes made):\n{cfg_out}")
@@ -1983,7 +1985,7 @@ def cmd_upgrade_web(args: Any, _healthcheck_fn: Any = None) -> int:
 
     # Config Test Gate BEFORE touching live config or container
     cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
-    edge_net = f"dl-edge-{args.name}"
+    edge_net = resolve_edge_network_name(proj_path, args.name)
     ok_cfg, cfg_out = run_web_config_test(proj_path, ws, target_image, edge_network=edge_net)
     if not ok_cfg:
         raise RuntimeError(f"Config test failed for '{target_image}' (no live changes made):\n{cfg_out}")

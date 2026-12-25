@@ -4,7 +4,7 @@
 #
 # Stop safely (NEVER pass -v): docker compose down
 
-name: ${COMPOSE_PROJECT_NAME:-dl-rust-app}
+name: ${COMPOSE_PROJECT_NAME:-dlb-rust-app}
 
 services:
   app:
@@ -89,7 +89,7 @@ volumes:
 
 networks:
   edge:
-    name: dl-edge-${PROJECT_NAME:-rust-app}
+    name: dlb-edge-${PROJECT_NAME:-rust-app}
     driver: bridge
     labels:
       com.dockerlab.managed: "true"

@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import DEFAULT_TEMPLATES_DIR, DOCKERLAB_ROOT, INFRA_DIR, INFRA_SERVICES_JSON, get_templates_dir, load_yaml, read_env_file
+from .config import DEFAULT_TEMPLATES_DIR, DOCKERLAB_ROOT, INFRA_DIR, INFRA_SERVICES_JSON, VOLUME_PREFIX, get_templates_dir, load_yaml, read_env_file
 
 IMAGE_POLICY_PATH = INFRA_DIR / "image-policy.json"
 PROTECTED_VOLUMES = {
@@ -249,7 +249,7 @@ def local_db_volume_name(project_name: str) -> str:
     safe = re.sub(r"_+", "_", safe)
     if not safe:
         raise ValueError(f"Cannot derive safe local-db volume name from '{project_name}'.")
-    return f"dl_{safe}_db_data"
+    return f"{VOLUME_PREFIX}{safe}_db_data"
 
 
 # ---------------- Image Reference Counting (for `dev clean`) ----------------

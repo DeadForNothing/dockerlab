@@ -4,7 +4,7 @@
 #
 # Stop safely (NEVER pass -v): docker compose down
 
-name: ${COMPOSE_PROJECT_NAME:-dl-laravel-app}
+name: ${COMPOSE_PROJECT_NAME:-dlb-laravel-app}
 
 services:
   php:
@@ -170,7 +170,7 @@ services:
 
 networks:
   edge:
-    name: dl-edge-${PROJECT_NAME:-laravel-app}
+    name: dlb-edge-${PROJECT_NAME:-laravel-app}
     driver: bridge
     labels:
       com.dockerlab.managed: "true"

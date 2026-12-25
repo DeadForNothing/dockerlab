@@ -21,6 +21,40 @@ CREATE_PG_DB_SCRIPT = INFRA_DIR / "database" / "scripts" / "create-project-pg-db
 DEFAULT_TEMPLATES_DIR = DOCKERLAB_ROOT / "templates"
 REGISTRY_PATH = Path(os.environ.get("DOCKERLAB_REGISTRY", str(Path.home() / ".dockerlab" / "projects.json"))).expanduser()
 
+# Centralized resource naming prefixes (keep legacy prefixes for backward compatibility).
+PROJECT_PREFIX = "dlb-"
+EDGE_NETWORK_PREFIX = "dlb-edge-"
+VOLUME_PREFIX = "dlb_"
+LEGACY_PROJECT_PREFIXES: tuple[str, ...] = ("dl-",)
+LEGACY_EDGE_NETWORK_PREFIXES: tuple[str, ...] = ("dl-edge-",)
+LEGACY_VOLUME_PREFIXES: tuple[str, ...] = ("dl_",)
+ALL_PROJECT_PREFIXES: tuple[str, ...] = (PROJECT_PREFIX, *LEGACY_PROJECT_PREFIXES)
+ALL_EDGE_NETWORK_PREFIXES: tuple[str, ...] = (EDGE_NETWORK_PREFIX, *LEGACY_EDGE_NETWORK_PREFIXES)
+ALL_VOLUME_PREFIXES: tuple[str, ...] = (VOLUME_PREFIX, *LEGACY_VOLUME_PREFIXES)
+
+
+def default_compose_project_name(project_name: str) -> str:
+    if project_name.startswith(ALL_PROJECT_PREFIXES):
+        return project_name
+    return f"{PROJECT_PREFIX}{project_name}"
+
+
+def resolve_edge_network_name(project_path: Path, project_name: str, env: dict[str, str] | None = None) -> str:
+    """Resolve the active edge network name, honoring legacy `dl-edge-` projects via compose.yml/.env."""
+    env_map = env if env is not None else read_env_file(project_path / ".env")
+    cfg_path = project_path / "compose.yml"
+    if cfg_path.is_file():
+        txt = cfg_path.read_text(encoding="utf-8", errors="ignore")
+        if f"{EDGE_NETWORK_PREFIX}${{PROJECT_NAME" in txt or f"{EDGE_NETWORK_PREFIX}{project_name}" in txt:
+            return f"{EDGE_NETWORK_PREFIX}{project_name}"
+        for lp in LEGACY_EDGE_NETWORK_PREFIXES:
+            if f"{lp}${{PROJECT_NAME" in txt or f"{lp}{project_name}" in txt:
+                return f"{lp}{project_name}"
+    compose_proj = (env_map.get("COMPOSE_PROJECT_NAME") or "").strip()
+    if compose_proj.startswith(LEGACY_PROJECT_PREFIXES):
+        return f"{LEGACY_EDGE_NETWORK_PREFIXES[0]}{project_name}"
+    return f"{EDGE_NETWORK_PREFIX}{project_name}"
+
 # Strictly exclude '#', '$', quotes, whitespace, and backslash so Docker Compose .env never mangles values.
 SAFE_SECRET_ALPHABET = string.ascii_letters + string.digits + "-_=+"
 FORBIDDEN_SECRET_CHARS = set("#$'\"\\ \t\r\n")

@@ -5,7 +5,7 @@
 # Start with Apache: COMPOSE_PROFILES=apache docker compose up -d
 # Stop safely (NEVER pass -v): docker compose down
 
-name: ${COMPOSE_PROJECT_NAME:-dl-wp-app}
+name: ${COMPOSE_PROJECT_NAME:-dlb-wp-app}
 
 services:
   php:
@@ -129,7 +129,7 @@ services:
 
 networks:
   edge:
-    name: dl-edge-${PROJECT_NAME:-wp-app}
+    name: dlb-edge-${PROJECT_NAME:-wp-app}
     driver: bridge
     labels:
       com.dockerlab.managed: "true"

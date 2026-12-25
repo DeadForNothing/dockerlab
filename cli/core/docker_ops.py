@@ -12,7 +12,17 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .config import CREATE_DB_SCRIPT, CREATE_PG_DB_SCRIPT, DOCKERLAB_ROOT, INFRA_COMPOSE, INFRA_ENV, read_env_file, validate_sql_identifier
+from .config import (
+    ALL_EDGE_NETWORK_PREFIXES,
+    ALL_VOLUME_PREFIXES,
+    CREATE_DB_SCRIPT,
+    CREATE_PG_DB_SCRIPT,
+    DOCKERLAB_ROOT,
+    INFRA_COMPOSE,
+    INFRA_ENV,
+    read_env_file,
+    validate_sql_identifier,
+)
 
 INFRA_CONTAINER_NAMES = {"dockerlab-mariadb", "dockerlab-redis", "dockerlab-phpmyadmin", "dockerlab-postgres"}
 PROTECTED_VOLUMES = {
@@ -416,7 +426,7 @@ def remove_local_db_volume_safe(volume_name: str) -> bool:
     v = (volume_name or "").strip()
     if not v:
         return False
-    if v in PROTECTED_VOLUMES or not v.startswith("dl_") or not v.endswith("_db_data"):
+    if v in PROTECTED_VOLUMES or not v.startswith(ALL_VOLUME_PREFIXES) or not v.endswith("_db_data"):
         raise ValueError(f"Refusing to remove non-project or protected volume '{v}'.")
     exists = run_cmd(["docker", "volume", "inspect", v], capture=True, check=False).returncode == 0
     if not exists:
@@ -639,6 +649,8 @@ def list_cleanup_candidates() -> dict[str, list[dict[str, str]]]:
             if not line.strip():
                 continue
             nid, name = line.split("|", 1)
+            if not name.startswith(ALL_EDGE_NETWORK_PREFIXES):
+                continue
             ires = run_cmd(["docker", "network", "inspect", name, "-f", "{{len .Containers}}"], capture=True, check=False)
             if ires.returncode == 0 and ires.stdout.strip() == "0":
                 networks.append({"id": nid, "name": name})
