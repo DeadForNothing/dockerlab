@@ -130,6 +130,16 @@ def save_yaml_atomic(path: Path, data: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def port_required_for_profiles(pdef: dict[str, Any], active_profiles: set[str]) -> bool:
+    """Return True when a port definition should be allocated for the active profile set."""
+    if pdef.get("primary"):
+        return True
+    req_prof = str(pdef.get("profile") or "").strip().lower()
+    if not req_prof:
+        return True
+    return req_prof in active_profiles
+
+
 def resolve_source_dir(proj_path: Path, cfg_or_norm: dict[str, Any] | None = None) -> Path:
     """Resolve a project's source directory (backward-compatible default: `<proj_path>/src`)."""
     raw = ""

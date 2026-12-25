@@ -18,6 +18,7 @@ from .config import (
     generate_secret,
     load_yaml,
     normalize_project_config,
+    port_required_for_profiles,
     read_env_file,
     resolve_source_dir,
     sanitize_sql_name,
@@ -170,9 +171,11 @@ def _sync_project_env(
     elif "COMPOSE_PROFILES" in values:
         values["COMPOSE_PROFILES"] = ""
 
-    # Ports (primary + extras)
+    # Ports (primary + extras; profile-bound ports allocate only when enabled or already set)
     port_defs = adapter.get("ports") or []
+    active_prof_set = {p.strip().lower() for p in profile_list if p.strip()}
     primary_port: int | None = None
+    chosen_ports = set(ports.values())
     for pdef in port_defs:
         pname = pdef["name"]
         env_key = pdef["env_key"]
@@ -180,6 +183,13 @@ def _sync_project_env(
             values[env_key] = str(ports[pname])
         elif existing.get(env_key, "").isdigit():
             ports[pname] = int(existing[env_key])
+            chosen_ports.add(ports[pname])
+        elif port_required_for_profiles(pdef, active_prof_set):
+            new_port = allocate_free_port(int(pdef["default"]), already_chosen=chosen_ports)
+            ports[pname] = new_port
+            values[env_key] = str(new_port)
+            chosen_ports.add(new_port)
+            print(f"[OK] Auto-allocated free port {new_port} for enabled profile port '{pname}'.")
         if pdef.get("primary"):
             primary_port = ports.get(pname)
     for pname, pval in ports.items():
@@ -319,6 +329,9 @@ def _copy_template(adapter: dict[str, Any], dest: Path) -> None:
             shutil.copy2(item, target)
 
 
+_PLACEHOLDER_DOMAIN_RE = re.compile(r"^[a-z0-9-]+-app\.local$", re.I)
+
+
 def _update_yaml_metadata(
     cfg_path: Path,
     name: str,
@@ -330,15 +343,25 @@ def _update_yaml_metadata(
     db_engine: str | None = None,
     db_mode: str | None = None,
     db_version: str | None = None,
+    domain: str | None = None,
 ) -> None:
     data = load_yaml(cfg_path) if cfg_path.is_file() else {"schema_version": 1}
     if isinstance(data.get("project"), dict):
         data["project"]["name"] = name
         data["project"]["type"] = stack
-        data["project"]["domain"] = f"{name}.local"
+        cur_dom = str(data["project"].get("domain") or "").strip()
+        if domain:
+            data["project"]["domain"] = domain
+        elif not cur_dom or _PLACEHOLDER_DOMAIN_RE.fullmatch(cur_dom):
+            data["project"]["domain"] = f"{name}.local"
     else:
         data["name"] = name
         data["stack"] = stack
+        cur_dom = str(data.get("domain") or "").strip()
+        if domain:
+            data["domain"] = domain
+        elif not cur_dom or _PLACEHOLDER_DOMAIN_RE.fullmatch(cur_dom):
+            data["domain"] = f"{name}.local"
     if runtime_name and runtime_version:
         if isinstance(data.get(runtime_name), dict):
             data[runtime_name]["version"] = str(runtime_version)
@@ -515,10 +538,11 @@ def cmd_create(args: Any) -> int:
         if not re.fullmatch(ver_re, app_version):
             raise ValueError(f"Invalid --app-version '{app_version}' for stack '{args.stack}' (expected pattern: {ver_re}).")
 
-    # Allocate primary + extra ports cleanly (avoid registry & host conflicts)
+    # Allocate primary + extra ports cleanly (skip profile-bound ports unless requested/enabled)
     ports: dict[str, int] = {}
     chosen: set[int] = set()
     extra_requested = _parse_extra_ports(args.extra_port)
+    active_create_profiles: set[str] = set()
     for pdef in adapter.get("ports") or []:
         pname = pdef["name"]
         if pdef.get("primary") and args.port:
@@ -531,8 +555,10 @@ def cmd_create(args: Any) -> int:
             if not ok:
                 raise ValueError(f"Requested port {extra_requested[pname]} unavailable: {reason}")
             ports[pname] = extra_requested[pname]
-        else:
+        elif port_required_for_profiles(pdef, active_create_profiles):
             ports[pname] = allocate_free_port(int(pdef["default"]), already_chosen=chosen)
+        else:
+            continue
         chosen.add(ports[pname])
     for pname, pval in extra_requested.items():
         if pname not in ports:
@@ -697,10 +723,25 @@ def cmd_register(args: Any) -> int:
     return 0
 
 
+def _persist_allocated_ports(proj_path: Path, adapter: dict[str, Any], old_ports: dict[str, int], new_ports: dict[str, int]) -> None:
+    if new_ports == old_ports:
+        return
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    if cfg_path.is_file():
+        raw_cfg = load_yaml(cfg_path)
+        if isinstance(raw_cfg.get("ports"), dict) or not isinstance(raw_cfg.get("project"), dict):
+            merged = dict(raw_cfg.get("ports") or {})
+            merged.update(new_ports)
+            raw_cfg["ports"] = merged
+            save_yaml_atomic(cfg_path, raw_cfg)
+
+
 def cmd_sync(args: Any) -> int:
     entry, proj_path, adapter, norm = _require_registered(args.name)
-    ports = dict(entry.get("ports") or {})
+    old_ports = dict(entry.get("ports") or {})
+    ports = dict(old_ports)
     _sync_project_env(proj_path, adapter, norm, ports)
+    _persist_allocated_ports(proj_path, adapter, old_ports, ports)
     entry["ports"] = ports
     upsert_project(entry)
     print(f"[OK] Synchronized {proj_path / '.env'} from dockerlab.yml (existing DB password & secrets preserved).")
@@ -724,8 +765,10 @@ def _start_project(name: str, tools: bool = False, skip_app_env_sync: bool = Fal
     )
     ensure_shared_cache_volumes(adapter, os.getuid(), os.getgid())
 
-    ports = dict(entry.get("ports") or {})
+    old_ports = dict(entry.get("ports") or {})
+    ports = dict(old_ports)
     env = _sync_project_env(proj_path, adapter, norm, ports, skip_app_env_sync=skip_app_env_sync)
+    _persist_allocated_ports(proj_path, adapter, old_ports, ports)
     profile = env.get("COMPOSE_PROFILES") or None
 
     run_cmd(project_compose_cmd(proj_path, profile, ["up", "-d"]), cwd=proj_path)
@@ -787,8 +830,10 @@ def cmd_restart(args: Any) -> int:
     old_profile = (old_env.get("COMPOSE_PROFILES") or "").strip()
     old_compose_project = old_env.get("COMPOSE_PROJECT_NAME") or _default_compose_project_name(args.name)
 
-    ports = dict(entry.get("ports") or {})
+    old_ports = dict(entry.get("ports") or {})
+    ports = dict(old_ports)
     env = _sync_project_env(proj_path, adapter, norm, ports)
+    _persist_allocated_ports(proj_path, adapter, old_ports, ports)
     new_profile = (env.get("COMPOSE_PROFILES") or "").strip()
     profile = new_profile or None
 

@@ -52,6 +52,16 @@ sync_src_env() {
     if [[ ! -f "${app_env}" ]]; then
         if [[ -f "${SRC_DIR}/.env.example" ]]; then
             cp "${SRC_DIR}/.env.example" "${app_env}"
+        elif [[ -f "${SRC_DIR}/.env.local" || -f "${SRC_DIR}/.env.dist" ]]; then
+            local src_fallback=".env.dist"
+            [[ -f "${SRC_DIR}/.env.local" ]] && src_fallback=".env.local"
+            cp "${SRC_DIR}/${src_fallback}" "${app_env}"
+            chmod 600 "${app_env}"
+            chown "${HOST_UID}:${HOST_GID}" "${app_env}" 2>/dev/null || true
+            echo "[WARN] [laravel] No .env.example found; copied ${src_fallback} -> .env (mode 0600)." >&2
+            if grep -qE '^APP_KEY=[^[:space:]]+' "${app_env}"; then
+                echo "[WARN] [laravel] Copied ${src_fallback} contains a pre-populated APP_KEY. Consider running 'php artisan key:generate' to rotate it." >&2
+            fi
         else
             return 0
         fi
@@ -151,12 +161,13 @@ PY
 case "${HOOK}" in
     inspect)
         python3 - "${SRC_DIR}" <<'PY'
-import json, sys
+import json, re, sys
 from pathlib import Path
 
 src = Path(sys.argv[1])
 notes, warnings, profiles = [], [], []
 req_php, req_exts = None, []
+laravel_major = None
 suggested_db = "mariadb"
 suggested_redis = False
 
@@ -168,6 +179,11 @@ if comp_path.is_file():
         if isinstance(req.get("php"), str):
             req_php = req["php"].strip()
             notes.append(f"composer.json require.php: {req_php}")
+        lf_spec = req.get("laravel/framework")
+        if isinstance(lf_spec, str):
+            m = re.search(r"(\d+)", lf_spec)
+            if m:
+                laravel_major = int(m.group(1))
         req_exts = sorted(k[4:] for k in req if isinstance(k, str) and k.startswith("ext-"))
         if req_exts:
             notes.append(f"composer.json required extensions: {', '.join(req_exts)}")
@@ -189,17 +205,38 @@ if pkg_path.is_file():
     except Exception as exc:
         warnings.append(f"Could not parse package.json: {exc}")
 
-# Read ONLY non-secret driver hint keys from .env (NEVER print secret values!)
+# Read ONLY non-secret driver hint keys from .env (or template fallback; NEVER print secret values!)
 env_path = src / ".env"
+env_scan_path = env_path
+if not env_scan_path.is_file():
+    for cand in (".env.example", ".env.local", ".env.dist"):
+        cp = src / cand
+        if cp.is_file():
+            env_scan_path = cp
+            if cand != ".env.example":
+                warnings.append(f"No .env.example found; fallback candidate '{cand}' will be copied to .env (mode 0600) on sync.")
+            break
 env_keys_hint = []
-if env_path.is_file():
+if env_scan_path.is_file():
     kv = {}
-    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    has_nonempty_app_key = False
+    for raw in env_scan_path.read_text(encoding="utf-8", errors="ignore").splitlines():
         s = raw.strip()
         if not s or s.startswith("#") or "=" not in s:
             continue
         k, v = s.split("=", 1)
-        kv[k.strip()] = v.strip().strip('"').strip("'").lower()
+        kn = k.strip()
+        vv = v.strip().strip('"').strip("'")
+        if kn == "APP_KEY" and vv:
+            has_nonempty_app_key = True
+        kv[kn] = vv.lower()
+    if not env_path.is_file() and env_scan_path.name in (".env.local", ".env.dist") and has_nonempty_app_key:
+        warnings.append(f"'{env_scan_path.name}' contains a pre-populated APP_KEY; consider running 'php artisan key:generate' after adoption.")
+    if laravel_major is not None and laravel_major >= 11 and "CACHE_DRIVER" in kv and "CACHE_STORE" not in kv:
+        warnings.append(
+            f"Laravel {laravel_major} reads CACHE_STORE instead of legacy CACHE_DRIVER (found in {env_scan_path.name}). "
+            "Review it manually; DockerLab does not modify custom app keys."
+        )
     dbc = kv.get("DB_CONNECTION", "")
     if dbc in ("pgsql", "postgres", "postgresql"):
         suggested_db = "postgres"

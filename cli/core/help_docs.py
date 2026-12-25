@@ -12,7 +12,7 @@ from typing import Any, Callable, TextIO
 from .adapters import discover_adapters
 from .config import DOCKERLAB_ROOT, REGISTRY_PATH
 
-CLI_VERSION = "2.1.0"
+CLI_VERSION = "2.1.1"
 
 # ANSI SGR codes (emitted ONLY when stdout is a TTY and NO_COLOR / --no-color are not set)
 _RESET = "\033[0m"
@@ -909,8 +909,9 @@ and without polluting the project's `.git` repository.
   `source_dir` in `dockerlab.yml`. The original directory and `.git` stay untouched.
 - `--copy`: copies the local directory into `<wrapper>/src/` (original untouched).
 - `--move`: moves the local directory into `<wrapper>/src/` (requires confirmation or `--yes`).
-- Git URL (`https://`, `http://`, `ssh://`, `git@`, `file://`): clones safely via
-  `git clone [--branch <branch>] -- <url> <wrapper>/src`. (`--copy`/`--move` rejected for URLs.)
+- Git URL (`https://`, `http://`, `ssh://`, `git@`, `file://`): clones into a temporary staging dir
+  under `~/.dockerlab/tmp/`, detects the stack, then moves the repo to `<projects_dir>/<name>/src`
+  (falling back to `~/Projects/adopted/` only if undetected). (`--copy`/`--move` rejected for URLs.)
 
 ## Data-Driven Detection & Inspection
 - `detect` rules in `templates/*/adapter.json` score candidate stacks (e.g., `laravel` outranks

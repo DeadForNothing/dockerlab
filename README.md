@@ -6,7 +6,7 @@
 
 # English
 
-A modular local Docker development infrastructure and dependency-free multi-stack CLI (`dev` **`v2.1.0`**) built to run dozens of projects over time **without image explosion, port collisions, or accidental data loss**.
+A modular local Docker development infrastructure and dependency-free multi-stack CLI (`dev` **`v2.1.1`**) built to run dozens of projects over time **without image explosion, port collisions, or accidental data loss**.
 
 - **Adopt existing local or Git projects (`dev adopt`)** — attach non-Dockerized directories in-place via `SOURCE_DIR` (zero `.git` pollution), `--copy`/`--move`, or safe `git clone --`, with data-driven `detect`/`inspect`, allowlisted `--spec`, mode-`0600` `.env` backup, and optional `--import-db`.
 
@@ -162,7 +162,7 @@ Released under the [MIT License](./LICENSE) — Copyright (c) 2026 AliReza Jafar
 
 # فارسی
 
-زیرساخت توسعه محلی ماژولار بر پایه Docker همراه ابزار خط فرمان چنداستکه و کم‌وابستگی (**`dev` `v2.1.0`**) برای اجرای ده‌ها پروژه در طول زمان **بدون انفجار Image، بدون تداخل پورت و بدون خطر حذف داده‌ها**.
+زیرساخت توسعه محلی ماژولار بر پایه Docker همراه ابزار خط فرمان چنداستکه و کم‌وابستگی (**`dev` `v2.1.1`**) برای اجرای ده‌ها پروژه در طول زمان **بدون انفجار Image، بدون تداخل پورت و بدون خطر حذف داده‌ها**.
 
 - **Imageهای مشترک + پیکربندی Read-only وب‌سرور** — استفاده مجدد از ایمیج‌های ثابت PHP/Python/Node/Go/Rust و ایمیج‌های رسمی پین‌شده `nginx:*-alpine` و `httpd:*-alpine` با mount فقط-خواندنی (`--web-tag`، `dev web switch`، `dev upgrade web/php`).
 - **اتصال پروژه‌های موجود (`dev adopt`):** با `SOURCE_DIR` درجا، `--copy`/`--move` یا کلون Git، همراه تشخیص هوشمند استک، بررسی `composer.json`، `--spec` امن و `--import-db` (`dev guide adopt`).

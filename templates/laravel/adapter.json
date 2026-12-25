@@ -35,7 +35,8 @@
     {
       "name": "vite",
       "env_key": "VITE_PORT",
-      "default": 5173
+      "default": 5173,
+      "profile": "vite"
     }
   ],
   "url_env_keys": ["APP_URL"],

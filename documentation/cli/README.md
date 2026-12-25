@@ -1,4 +1,4 @@
-# DockerLab `dev` CLI Reference (`v2.1.0`)
+# DockerLab `dev` CLI Reference (`v2.1.1`)
 
 [English](#english) | [فارسی](#فارسی)
 
@@ -8,12 +8,12 @@
 
 `dev` (`cli/dev`, symlinked at `~/.local/bin/dev`) is a modular, **stack-agnostic** CLI for managing project lifecycles in DockerLab. All 6 stacks (`wordpress`, `laravel`, `python`, `node`, `go`, `rust`) are discovered dynamically from `templates/<stack>/adapter.json` with zero hardcoded stack branches in `cli/core/`.
 
-## 1. Command Reference (`v2.1.0`)
+## 1. Command Reference (`v2.1.1`)
 
 ```bash
 # Help, version, guides & fast zero-Docker tab completion
 dev -h / dev --help
-dev -V / dev --version                               # dev 2.1.0
+dev -V / dev --version                               # dev 2.1.1
 dev --no-color --help
 dev help [command] [subcommand]
 dev guide --list
@@ -88,7 +88,8 @@ dev clean --execute [--containers] [--networks] [--dangling-images] [--unused-im
 
 - **Local in-place (default):** writes `source_dir` in `dockerlab.yml` and `SOURCE_DIR` in wrapper `.env` (`0600`); leaves original `.git` untouched.
 - **`--copy` / `--move`:** copies or moves local source into `<wrapper>/src/` (mutually exclusive; rejected for Git URLs).
-- **Git URLs:** cloned safely via `git clone [--branch <b>] -- <url> <wrapper>/src`.
+- **Git URLs:** cloned into a temporary staging dir under `~/.dockerlab/tmp/` via `git clone [--branch <b>] -- <url> <stage>/src`, stack-detected, and moved to `<projects_dir>/<name>/src` (fallback: `~/Projects/adopted/` if undetected).
+- **Profile-bound ports & local domains:** optional `adapter.json` port entries with `"profile": "<name>"` are allocated only when that profile is active (or auto-allocated on later `dev sync`/`dev restart`). Placeholder `*-app.local` domains become `<name>.local`.
 - **Optional `--spec` / embedded `dockerlab.yml` / `.dockerlab.yml`:** parsed with `yaml.safe_load` strictly against an allowlist (`stack`, `name`, `runtime_version`, `webserver`, `database`, `services.redis.enabled`, `profiles`, `ports`, `app_version`). Precedence: **CLI flags > spec > inspect suggestions > adapter defaults**.
 - **`.env` backup & DB import:** backs up `<source>/.env` to `.dockerlab/adopted-env-backup-<UTC>.env` (`0600`) before first sync (pass `--no-env-sync` to skip). `--import-db` accepts `.sql` or `.sql.gz` and refuses `--db none`.
 
@@ -102,11 +103,11 @@ Add `templates/<stack>/` with `adapter.json`, `compose.yml`, `dockerlab.yml`, `.
 
 # فارسی
 
-ابزار **`dev`** (`cli/dev`، لینک‌شده در `~/.local/bin/dev`) یک CLI ماژولار و **مستقل از استک** برای مدیریت چرخه حیات پروژه‌ها در DockerLab (`v2.1.0`) است. تمام ۶ استک (`wordpress`، `laravel`، `python`، `node`، `go`، `rust`) به‌صورت پویا از `templates/<stack>/adapter.json` کشف می‌شوند.
+ابزار **`dev`** (`cli/dev`، لینک‌شده در `~/.local/bin/dev`) یک CLI ماژولار و **مستقل از استک** برای مدیریت چرخه حیات پروژه‌ها در DockerLab (`v2.1.1`) است. تمام ۶ استک (`wordpress`، `laravel`، `python`، `node`، `go`، `rust`) به‌صورت پویا از `templates/<stack>/adapter.json` کشف می‌شوند.
 
-## ۱. خلاصه قابلیت‌های کلیدی (`v2.1.0`)
+## ۱. خلاصه قابلیت‌های کلیدی (`v2.1.1`)
 
-- **پشتیبانی از پروژه‌های موجود (`dev adopt`):** اتصال پروژه‌های محلی (پیش‌فرض درجا با `SOURCE_DIR` بدون آلوده‌کردن `.git`)، `--copy`/`--move` یا کلون امن مخزن Git (`git clone --`)، تشخیص هوشمند استک (`detect` / `inspect` بدون نشت Secret)، فایل شناسایی مجاز (`--spec` / `.dockerlab.yml` فقط با `yaml.safe_load` و لیست سفید)، بکاپ `0600` از `.env` اصلی، `--import-db` (`.sql`/`.sql.gz`) و `--install-deps`. راهنما: `dev guide adopt`.
+- **پشتیبانی از پروژه‌های موجود (`dev adopt`):** اتصال پروژه‌های محلی (پیش‌فرض درجا با `SOURCE_DIR` بدون آلوده‌کردن `.git`)، `--copy`/`--move` یا کلون امن مخزن Git در staging موقت (`~/.dockerlab/tmp/`) و انتقال به `projects_dir` استک کشف‌شده، تشخیص هوشمند استک (`detect` / `inspect` بدون نشت Secret)، fallback ایمن `.env.local`/`.env.dist` با هشدار `APP_KEY`/`CACHE_DRIVER` در Laravel، پورت‌های شرطی پروفایل و دامنه خودکار `<name>.local`، فایل شناسایی مجاز (`--spec` / `.dockerlab.yml` فقط با `yaml.safe_load` و لیست سفید)، بکاپ `0600` از `.env` اصلی، `--import-db` (`.sql`/`.sql.gz`) و `--install-deps`. راهنما: `dev guide adopt`.
 - **راهنما و تکمیل خودکار سریع:** `dev --help`، `dev help [cmd]`، `dev guide [topic]` و `dev completion {bash,zsh}` (مبتنی بر `dev __complete` بدون فراخوانی `docker`).
 - **تگ‌های رسمی، سوییچ وب‌سرور و ارتقای کنترل‌شده:** `dev images tags <svc>` (کش ۲۴ ساعته)، `dev web switch <name> <nginx|apache>`، `dev upgrade <name> web --tag <tag>` و `dev upgrade <name> php --version <8.x> [--force]` (همراه گارد `composer.json` و Rollback خودکار).
 - **دیتابیس مشترک یا `local-db` ایزوله:** انتخاب `--db mariadb|postgres|none` و `--db-version <tag>` (مدیریت خودکار مسیر مانت PostgreSQL `<=17` و `>=18`).

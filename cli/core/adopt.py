@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from .config import (
     generate_secret,
     load_yaml,
     normalize_project_config,
+    port_required_for_profiles,
     read_env_file,
     sanitize_sql_name,
     save_yaml_atomic,
@@ -399,7 +401,11 @@ def cmd_adopt(args: Any) -> int:
                 "source": source_raw,
                 "source_type": "git",
                 "branch": args.branch,
-                "note": "Git repositories are not cloned during --dry-run. Pass --stack <stack> or --spec <file> to preview full plan.",
+                "note": (
+                    "Git repositories are not cloned during --dry-run. After cloning and stack detection, "
+                    "DockerLab places the wrapper under the detected stack's projects_dir (or ~/Projects/adopted/ "
+                    "if undetected). Pass --stack <stack> or --spec <file> to preview the full plan."
+                ),
             }, indent=2))
             return 0
         adapter = get_adapter(stack_guess)
@@ -419,285 +425,249 @@ def cmd_adopt(args: Any) -> int:
         print(json.dumps(plan, indent=2))
         return 0
 
-    # If Git source, clone into wrapper/src first (using `--` to prevent flag injection)
-    cloned_wrapper: Path | None = None
-    if git_src:
-        pre_name = args.name or explicit_spec.get("name") or derive_project_name(source_raw)
-        validate_project_name(pre_name)
-        if get_project(pre_name):
-            raise ValueError(f"Project '{pre_name}' already exists in registry.")
-        pre_stack = args.stack or explicit_spec.get("stack")
-        default_parent = (
-            Path(get_adapter(pre_stack).get("projects_dir", f"~/Projects/{pre_stack}")).expanduser()
-            if pre_stack and pre_stack in adapters
-            else Path("~/Projects/adopted").expanduser()
-        )
-        wrapper_path = Path(args.dir).expanduser().resolve() if args.dir else (default_parent / pre_name)
-        if wrapper_path.exists() and any(wrapper_path.iterdir()):
-            raise ValueError(f"Destination directory already exists and is not empty: {wrapper_path}")
-        wrapper_path.mkdir(parents=True, exist_ok=True)
-        clone_dest = wrapper_path / "src"
-        clone_cmd = ["git", "clone"]
-        if args.branch:
-            clone_cmd.extend(["--branch", str(args.branch)])
-        clone_cmd.extend(["--", source_raw, str(clone_dest)])
-        try:
+    # If Git source, clone into a temporary staging dir first (using `--` to prevent flag injection).
+    # Only after stack detection, validation, and confirmation is it moved to `<wrapper>/src/`.
+    staging_dir: Path | None = None
+    staged_src: Path | None = None
+    try:
+        if git_src:
+            staging_root = Path.home() / ".dockerlab" / "tmp"
+            staging_root.mkdir(parents=True, exist_ok=True)
+            staging_dir = Path(tempfile.mkdtemp(prefix="dl-adopt-", dir=str(staging_root)))
+            clone_dest = staging_dir / "src"
+            clone_cmd = ["git", "clone"]
+            if args.branch:
+                clone_cmd.extend(["--branch", str(args.branch)])
+            clone_cmd.extend(["--", source_raw, str(clone_dest)])
             run_cmd(clone_cmd, capture=False, check=True)
-        except Exception:
-            shutil.rmtree(wrapper_path, ignore_errors=True)
-            raise
-        cloned_wrapper = wrapper_path
-        src_local = clone_dest
-        # Check embedded dockerlab.yml / .dockerlab.yml inside freshly cloned repo
-        if not explicit_spec:
-            emb = _find_embedded_spec(src_local)
-            if emb:
-                try:
+            staged_src = clone_dest
+            src_local = clone_dest
+            # Check embedded dockerlab.yml / .dockerlab.yml inside freshly cloned repo
+            if not explicit_spec:
+                emb = _find_embedded_spec(src_local)
+                if emb:
                     explicit_spec = load_and_validate_spec(emb)
                     spec_source_label = str(emb)
-                except Exception:
-                    shutil.rmtree(wrapper_path, ignore_errors=True)
-                    raise
 
-    assert src_local is not None
+        assert src_local is not None
 
-    # Detect stack if neither --stack nor spec specified it
-    matches = detect_stack(src_local, adapters=adapters)
-    chosen_stack = (args.stack or explicit_spec.get("stack") or (matches[0]["stack"] if matches else "")).strip().lower()
-    if not chosen_stack:
-        if cloned_wrapper:
-            shutil.rmtree(cloned_wrapper, ignore_errors=True)
-        raise ValueError(
-            f"Could not detect stack for '{src_local}'. Pass --stack <stack> explicitly. "
-            f"Available: {', '.join(sorted(adapters))}"
-        )
-    try:
+        # Detect stack if neither --stack nor spec specified it
+        matches = detect_stack(src_local, adapters=adapters)
+        chosen_stack = (args.stack or explicit_spec.get("stack") or (matches[0]["stack"] if matches else "")).strip().lower()
+        if not chosen_stack:
+            raise ValueError(
+                f"Could not detect stack for '{src_local}'. Pass --stack <stack> explicitly. "
+                f"Available: {', '.join(sorted(adapters))}"
+            )
         adapter = get_adapter(chosen_stack)
-    except Exception:
-        if cloned_wrapper:
-            shutil.rmtree(cloned_wrapper, ignore_errors=True)
-        raise
 
-    # Run read-only adapter inspect hook
-    insp = run_inspect_hook(adapter, src_local)
-    warnings: list[str] = list(insp.get("warnings") or [])
-    notes: list[str] = list(insp.get("notes") or [])
-    if spec_source_label:
-        notes.insert(0, f"Loaded spec file: {spec_source_label}")
+        # Run read-only adapter inspect hook
+        insp = run_inspect_hook(adapter, src_local)
+        warnings: list[str] = list(insp.get("warnings") or [])
+        notes: list[str] = list(insp.get("notes") or [])
+        if spec_source_label:
+            notes.insert(0, f"Loaded spec file: {spec_source_label}")
 
-    # Resolve project name & wrapper path
-    name = args.name or explicit_spec.get("name") or derive_project_name(source_raw)
-    try:
+        # Resolve project name & wrapper path (now uses detected stack's projects_dir!)
+        name = args.name or explicit_spec.get("name") or derive_project_name(source_raw)
         validate_project_name(name)
         if get_project(name):
             raise ValueError(f"Project '{name}' already exists in registry.")
-    except Exception:
-        if cloned_wrapper:
-            shutil.rmtree(cloned_wrapper, ignore_errors=True)
-        raise
 
-    if cloned_wrapper:
-        proj_path = cloned_wrapper
-    else:
-        base_dir = Path(adapter.get("projects_dir", f"~/Projects/{chosen_stack}")).expanduser()
+        raw_projects_dir = adapter.get("projects_dir")
+        base_dir = Path(raw_projects_dir).expanduser() if raw_projects_dir else Path("~/Projects/adopted").expanduser()
         proj_path = Path(args.dir).expanduser().resolve() if args.dir else (base_dir / name)
         if proj_path.exists() and any(proj_path.iterdir()):
             raise ValueError(f"Destination directory already exists and is not empty: {proj_path}")
 
-    # Resolve runtime version & check PHP composer.json compatibility if applicable
-    default_rt = adapter.get("default_runtime") or {}
-    rt_name = default_rt.get("name")
-    supported_vers = [str(v) for v in (default_rt.get("supported_versions") or [])]
-    rt_ver = str(args.runtime_version or explicit_spec.get("runtime_version") or default_rt.get("version") or "")
-    compat_versions: list[str] = []
-    if rt_name == "php" and (src_local / "composer.json").is_file():
-        local_phps = _probe_local_php_images(supported_vers)
-        for ver, (php_full, mods) in local_phps.items():
-            ci = check_composer_compatibility(src_local / "composer.json", php_full, mods)
-            if not ci:
-                compat_versions.append(ver)
-        if not args.runtime_version and not explicit_spec.get("runtime_version") and compat_versions:
-            if rt_ver not in compat_versions:
-                rt_ver = compat_versions[-1]
-        if rt_ver in local_phps:
-            sel_full, sel_mods = local_phps[rt_ver]
-            sel_issues = check_composer_compatibility(src_local / "composer.json", sel_full, sel_mods)
-            warnings.extend(sel_issues)
-        if compat_versions:
-            notes.append(f"Compatible local dockerlab/php version(s): {', '.join(compat_versions)}")
-        elif local_phps:
-            warnings.append(f"No installed dockerlab/php image satisfied composer.json constraints (checked: {', '.join(sorted(local_phps))}).")
+        # Resolve runtime version & check PHP composer.json compatibility if applicable
+        default_rt = adapter.get("default_runtime") or {}
+        rt_name = default_rt.get("name")
+        supported_vers = [str(v) for v in (default_rt.get("supported_versions") or [])]
+        rt_ver = str(args.runtime_version or explicit_spec.get("runtime_version") or default_rt.get("version") or "")
+        compat_versions: list[str] = []
+        if rt_name == "php" and (src_local / "composer.json").is_file():
+            local_phps = _probe_local_php_images(supported_vers)
+            for ver, (php_full, mods) in local_phps.items():
+                ci = check_composer_compatibility(src_local / "composer.json", php_full, mods)
+                if not ci:
+                    compat_versions.append(ver)
+            if not args.runtime_version and not explicit_spec.get("runtime_version") and compat_versions:
+                if rt_ver not in compat_versions:
+                    rt_ver = compat_versions[-1]
+            if rt_ver in local_phps:
+                sel_full, sel_mods = local_phps[rt_ver]
+                sel_issues = check_composer_compatibility(src_local / "composer.json", sel_full, sel_mods)
+                warnings.extend(sel_issues)
+            if compat_versions:
+                notes.append(f"Compatible local dockerlab/php version(s): {', '.join(compat_versions)}")
+            elif local_phps:
+                warnings.append(f"No installed dockerlab/php image satisfied composer.json constraints (checked: {', '.join(sorted(local_phps))}).")
 
-    if rt_ver and supported_vers and rt_ver not in supported_vers:
-        if cloned_wrapper:
-            shutil.rmtree(cloned_wrapper, ignore_errors=True)
-        raise ValueError(f"Unsupported {rt_name} version '{rt_ver}' for stack '{chosen_stack}'. Supported: {', '.join(supported_vers)}")
+        if rt_ver and supported_vers and rt_ver not in supported_vers:
+            raise ValueError(f"Unsupported {rt_name} version '{rt_ver}' for stack '{chosen_stack}'. Supported: {', '.join(supported_vers)}")
 
-    # Resolve webserver & tag (CLI > spec > default)
-    spec_ws = explicit_spec.get("webserver") if isinstance(explicit_spec.get("webserver"), dict) else {}
-    allowed_ws = [str(w).lower() for w in (adapter.get("allowed_webservers") or ["none"])]
-    ws = str(args.web or spec_ws.get("type") or adapter.get("default_webserver", "none")).strip().lower()
-    if ws not in allowed_ws:
-        if cloned_wrapper:
-            shutil.rmtree(cloned_wrapper, ignore_errors=True)
-        raise ValueError(f"Unsupported webserver '{ws}' for stack '{chosen_stack}'. Allowed: {', '.join(allowed_ws)}")
+        # Resolve webserver & tag (CLI > spec > default)
+        spec_ws = explicit_spec.get("webserver") if isinstance(explicit_spec.get("webserver"), dict) else {}
+        allowed_ws = [str(w).lower() for w in (adapter.get("allowed_webservers") or ["none"])]
+        ws = str(args.web or spec_ws.get("type") or adapter.get("default_webserver", "none")).strip().lower()
+        if ws not in allowed_ws:
+            raise ValueError(f"Unsupported webserver '{ws}' for stack '{chosen_stack}'. Allowed: {', '.join(allowed_ws)}")
 
-    web_tag = (getattr(args, "web_tag", None) or spec_ws.get("tag") or "").strip()
-    if web_tag:
-        if ws == "none":
-            if cloned_wrapper:
-                shutil.rmtree(cloned_wrapper, ignore_errors=True)
-            raise ValueError(f"Stack '{chosen_stack}' uses webserver=none; web tag is not supported.")
-        validate_tag(ws, web_tag)
-    elif ws in ("nginx", "apache"):
-        web_tag, _ = default_image_for(ws)
+        web_tag = (getattr(args, "web_tag", None) or spec_ws.get("tag") or "").strip()
+        if web_tag:
+            if ws == "none":
+                raise ValueError(f"Stack '{chosen_stack}' uses webserver=none; web tag is not supported.")
+            validate_tag(ws, web_tag)
+        elif ws in ("nginx", "apache"):
+            web_tag, _ = default_image_for(ws)
 
-    # Resolve database engine, mode, version (CLI > spec > inspect suggestion > adapter default)
-    spec_db = explicit_spec.get("database") if isinstance(explicit_spec.get("database"), dict) else {}
-    default_db = str(adapter.get("default_database") or "mariadb").lower()
-    allowed_dbs = [str(x).lower() for x in (adapter.get("allowed_databases") or [default_db])]
-    db_engine = str(args.db or spec_db.get("engine") or insp.get("suggested_db") or default_db).strip().lower()
-    if db_engine not in allowed_dbs:
-        if cloned_wrapper:
-            shutil.rmtree(cloned_wrapper, ignore_errors=True)
-        raise ValueError(f"Unsupported database '{db_engine}' for stack '{chosen_stack}'. Allowed: {', '.join(allowed_dbs)}")
+        # Resolve database engine, mode, version (CLI > spec > inspect suggestion > adapter default)
+        spec_db = explicit_spec.get("database") if isinstance(explicit_spec.get("database"), dict) else {}
+        default_db = str(adapter.get("default_database") or "mariadb").lower()
+        allowed_dbs = [str(x).lower() for x in (adapter.get("allowed_databases") or [default_db])]
+        db_engine = str(args.db or spec_db.get("engine") or insp.get("suggested_db") or default_db).strip().lower()
+        if db_engine not in allowed_dbs:
+            raise ValueError(f"Unsupported database '{db_engine}' for stack '{chosen_stack}'. Allowed: {', '.join(allowed_dbs)}")
 
-    if import_db_path and db_engine == "none":
-        if cloned_wrapper:
-            shutil.rmtree(cloned_wrapper, ignore_errors=True)
-        raise ValueError("Cannot use --import-db when database engine is 'none'.")
+        if import_db_path and db_engine == "none":
+            raise ValueError("Cannot use --import-db when database engine is 'none'.")
 
-    db_ver_req = (getattr(args, "db_version", None) or spec_db.get("version") or "").strip()
-    if db_engine == "none":
-        if db_ver_req:
-            if cloned_wrapper:
-                shutil.rmtree(cloned_wrapper, ignore_errors=True)
-            raise ValueError("Cannot specify database version when database engine is 'none'.")
-        db_mode = "none"
-        db_version = ""
-    else:
-        shared_tag = shared_db_default_tag(db_engine)
-        if not db_ver_req or db_ver_req == shared_tag:
-            db_mode = "shared"
-            db_version = shared_tag
+        db_ver_req = (getattr(args, "db_version", None) or spec_db.get("version") or "").strip()
+        if db_engine == "none":
+            if db_ver_req:
+                raise ValueError("Cannot specify database version when database engine is 'none'.")
+            db_mode = "none"
+            db_version = ""
         else:
-            validate_tag(db_engine, db_ver_req)
-            db_mode = "local"
-            db_version = db_ver_req
+            shared_tag = shared_db_default_tag(db_engine)
+            if not db_ver_req or db_ver_req == shared_tag:
+                db_mode = "shared"
+                db_version = shared_tag
+            else:
+                validate_tag(db_engine, db_ver_req)
+                db_mode = "local"
+                db_version = db_ver_req
 
-    # Resolve redis & optional profiles
-    spec_redis = ((explicit_spec.get("services") or {}).get("redis") or {}).get("enabled")
-    adapter_redis_def = bool((adapter.get("services") or {}).get("redis", {}).get("enabled_default", False))
-    if isinstance(spec_redis, bool):
-        redis_enabled = spec_redis
-    elif insp.get("suggested_redis"):
-        redis_enabled = True
-    else:
-        redis_enabled = adapter_redis_def
-
-    profiles: list[str] = []
-    for p in [*(explicit_spec.get("profiles") or []), *(args.profile or [])]:
-        ps = str(p).strip().lower()
-        if ps and ps not in profiles:
-            profiles.append(ps)
-    suggested_profiles = [str(p) for p in (insp.get("suggested_profiles") or []) if p not in profiles]
-
-    # Allocate ports (CLI > spec > auto-allocate)
-    spec_ports = explicit_spec.get("ports") if isinstance(explicit_spec.get("ports"), dict) else {}
-    extra_requested = _parse_extra_ports(args.extra_port)
-    ports: dict[str, int] = {}
-    chosen_ports: set[int] = set()
-    for pdef in adapter.get("ports") or []:
-        pname = pdef["name"]
-        req_p = None
-        if pdef.get("primary") and args.port:
-            req_p = args.port
-        elif pname in extra_requested:
-            req_p = extra_requested[pname]
-        elif pname in spec_ports:
-            req_p = int(spec_ports[pname])
-        if req_p is not None:
-            ok, reason = check_port_available(req_p)
-            if not ok:
-                if cloned_wrapper:
-                    shutil.rmtree(cloned_wrapper, ignore_errors=True)
-                raise ValueError(f"Requested port {req_p} ({pname}) unavailable: {reason}")
-            ports[pname] = req_p
+        # Resolve redis & optional profiles
+        spec_redis = ((explicit_spec.get("services") or {}).get("redis") or {}).get("enabled")
+        adapter_redis_def = bool((adapter.get("services") or {}).get("redis", {}).get("enabled_default", False))
+        if isinstance(spec_redis, bool):
+            redis_enabled = spec_redis
+        elif insp.get("suggested_redis"):
+            redis_enabled = True
         else:
-            ports[pname] = allocate_free_port(int(pdef["default"]), already_chosen=chosen_ports)
-        chosen_ports.add(ports[pname])
+            redis_enabled = adapter_redis_def
 
-    source_mode = "git-clone" if git_src else ("copy" if args.copy else ("move" if args.move else "in-place"))
-    effective_source_dir_label = str(src_local) if source_mode == "in-place" else str(proj_path / "src")
+        profiles: list[str] = []
+        for p in [*(explicit_spec.get("profiles") or []), *(args.profile or [])]:
+            ps = str(p).strip().lower()
+            if ps and ps not in profiles:
+                profiles.append(ps)
+        suggested_profiles = [str(p) for p in (insp.get("suggested_profiles") or []) if p not in profiles]
 
-    plan: dict[str, Any] = {
-        "dry_run": bool(args.dry_run),
-        "name": name,
-        "stack": chosen_stack,
-        "detected_matches": matches,
-        "source_mode": source_mode,
-        "source_dir": effective_source_dir_label,
-        "wrapper_dir": str(proj_path),
-        "runtime": f"{rt_name}:{rt_ver}" if rt_name else "none",
-        "webserver": ws,
-        "web_tag": web_tag or None,
-        "database": db_engine,
-        "db_mode": db_mode,
-        "db_version": db_version or None,
-        "redis_enabled": redis_enabled,
-        "profiles": profiles,
-        "suggested_profiles": suggested_profiles,
-        "ports": ports,
-        "import_db": str(import_db_path) if import_db_path else None,
-        "env_sync": not bool(args.no_env_sync),
-        "install_deps": bool(args.install_deps),
-        "notes": notes,
-        "warnings": warnings,
-    }
-    if db_mode == "local":
-        plan["local_db_volume"] = local_db_volume_name(name)
-        plan["local_db_mount_path"] = db_volume_mount_path(db_engine, db_version)
+        # Allocate ports (CLI > spec > auto-allocate; skip profile-bound ports unless active or explicitly requested)
+        spec_ports = explicit_spec.get("ports") if isinstance(explicit_spec.get("ports"), dict) else {}
+        extra_requested = _parse_extra_ports(args.extra_port)
+        active_profile_set = set(profiles)
+        ports: dict[str, int] = {}
+        chosen_ports: set[int] = set()
+        for pdef in adapter.get("ports") or []:
+            pname = pdef["name"]
+            req_p = None
+            if pdef.get("primary") and args.port:
+                req_p = args.port
+            elif pname in extra_requested:
+                req_p = extra_requested[pname]
+            elif pname in spec_ports:
+                req_p = int(spec_ports[pname])
+            elif not port_required_for_profiles(pdef, active_profile_set):
+                continue
+            if req_p is not None:
+                ok, reason = check_port_available(req_p)
+                if not ok:
+                    raise ValueError(f"Requested port {req_p} ({pname}) unavailable: {reason}")
+                ports[pname] = req_p
+            else:
+                ports[pname] = allocate_free_port(int(pdef["default"]), already_chosen=chosen_ports)
+            chosen_ports.add(ports[pname])
 
-    if args.dry_run:
-        print(json.dumps(plan, indent=2, ensure_ascii=False))
-        return 0
+        source_mode = "git-clone" if git_src else ("copy" if args.copy else ("move" if args.move else "in-place"))
+        effective_source_dir_label = str(src_local) if source_mode == "in-place" else str(proj_path / "src")
 
-    # Interactive confirmation unless --yes
-    if not args.yes:
-        summary = (
-            f"\nAdopt plan for '{name}' ({chosen_stack}):\n"
-            f"  Source mode: {source_mode} ({effective_source_dir_label})\n"
-            f"  Wrapper dir: {proj_path}\n"
-            f"  Runtime:     {plan['runtime']} | Web: {ws}{(':' + web_tag) if web_tag else ''}\n"
-            f"  Database:    {db_engine} ({db_mode}{(':' + db_version) if db_version else ''}) | Redis: {redis_enabled}\n"
-            f"  Profiles:    {', '.join(profiles) or '(none)'} | Ports: {ports}\n"
-            f"  Env sync:    {plan['env_sync']} | Install deps: {plan['install_deps']} | Import DB: {plan['import_db'] or 'no'}\n"
-        )
-        if warnings:
-            summary += "  Warnings:\n" + "\n".join(f"    - {w}" for w in warnings) + "\n"
-        if not _prompt_confirm(summary):
-            if cloned_wrapper:
-                shutil.rmtree(cloned_wrapper, ignore_errors=True)
-            print("[CANCELLED] Adoption aborted by user (no changes made).")
-            return 1
+        plan: dict[str, Any] = {
+            "dry_run": bool(args.dry_run),
+            "name": name,
+            "stack": chosen_stack,
+            "detected_matches": matches,
+            "source_mode": source_mode,
+            "source_dir": effective_source_dir_label,
+            "wrapper_dir": str(proj_path),
+            "runtime": f"{rt_name}:{rt_ver}" if rt_name else "none",
+            "webserver": ws,
+            "web_tag": web_tag or None,
+            "database": db_engine,
+            "db_mode": db_mode,
+            "db_version": db_version or None,
+            "redis_enabled": redis_enabled,
+            "profiles": profiles,
+            "suggested_profiles": suggested_profiles,
+            "ports": ports,
+            "import_db": str(import_db_path) if import_db_path else None,
+            "env_sync": not bool(args.no_env_sync),
+            "install_deps": bool(args.install_deps),
+            "notes": notes,
+            "warnings": warnings,
+        }
+        if db_mode == "local":
+            plan["local_db_volume"] = local_db_volume_name(name)
+            plan["local_db_mount_path"] = db_volume_mount_path(db_engine, db_version)
 
-    # Prepare wrapper directory (skip overwriting cloned ./src)
-    _copy_template(adapter, proj_path)
-    final_src_dir: Path
-    if git_src:
-        final_src_dir = proj_path / "src"
-    elif args.copy:
-        final_src_dir = proj_path / "src"
-        if final_src_dir.exists():
-            shutil.rmtree(final_src_dir)
-        shutil.copytree(src_local, final_src_dir, symlinks=True)
-    elif args.move:
-        final_src_dir = proj_path / "src"
-        if final_src_dir.exists():
-            shutil.rmtree(final_src_dir)
-        shutil.move(str(src_local), str(final_src_dir))
-    else:
-        final_src_dir = src_local
+        if args.dry_run:
+            print(json.dumps(plan, indent=2, ensure_ascii=False))
+            return 0
+
+        # Interactive confirmation unless --yes
+        if not args.yes:
+            summary = (
+                f"\nAdopt plan for '{name}' ({chosen_stack}):\n"
+                f"  Source mode: {source_mode} ({effective_source_dir_label})\n"
+                f"  Wrapper dir: {proj_path}\n"
+                f"  Runtime:     {plan['runtime']} | Web: {ws}{(':' + web_tag) if web_tag else ''}\n"
+                f"  Database:    {db_engine} ({db_mode}{(':' + db_version) if db_version else ''}) | Redis: {redis_enabled}\n"
+                f"  Profiles:    {', '.join(profiles) or '(none)'} | Ports: {ports}\n"
+                f"  Env sync:    {plan['env_sync']} | Install deps: {plan['install_deps']} | Import DB: {plan['import_db'] or 'no'}\n"
+            )
+            if warnings:
+                summary += "  Warnings:\n" + "\n".join(f"    - {w}" for w in warnings) + "\n"
+            if not _prompt_confirm(summary):
+                print("[CANCELLED] Adoption aborted by user (no changes made).")
+                return 1
+
+        # Prepare wrapper directory and move/copy source into place
+        _copy_template(adapter, proj_path)
+        final_src_dir: Path
+        if git_src:
+            assert staged_src is not None
+            final_src_dir = proj_path / "src"
+            if final_src_dir.exists():
+                shutil.rmtree(final_src_dir)
+            shutil.move(str(staged_src), str(final_src_dir))
+        elif args.copy:
+            final_src_dir = proj_path / "src"
+            if final_src_dir.exists():
+                shutil.rmtree(final_src_dir)
+            shutil.copytree(src_local, final_src_dir, symlinks=True)
+        elif args.move:
+            final_src_dir = proj_path / "src"
+            if final_src_dir.exists():
+                shutil.rmtree(final_src_dir)
+            shutil.move(str(src_local), str(final_src_dir))
+        else:
+            final_src_dir = src_local
+    finally:
+        if staging_dir and staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
 
     # Write dockerlab.yml (record `source_dir` ONLY when using external in-place source)
     cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
