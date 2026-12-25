@@ -56,6 +56,9 @@
   "secrets": ["APP_SECRET"],
   "modes": ["fresh", "empty"],
   "default_mode": "fresh",
+  "service_hints": {
+    "redis": "Add `github.com/redis/go-redis/v9` via `go get` and run `dev run <project> tidy`."
+  },
   "healthcheck": {
     "path": "/healthz",
     "expected_codes": [200]

@@ -52,6 +52,11 @@
   ],
   "modes": ["fresh", "empty"],
   "default_mode": "fresh",
+  "supports_app_version": true,
+  "app_version_regex": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$",
+  "service_hints": {
+    "redis": "Install and activate the `redis-cache` plugin inside WordPress (DockerLab does not modify wp-content automatically)."
+  },
   "healthcheck": {
     "path": "/healthz",
     "expected_codes": [200]

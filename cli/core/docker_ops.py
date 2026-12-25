@@ -90,6 +90,22 @@ def _ensure_services_network() -> None:
         ])
 
 
+def ensure_redis_up(wait_seconds: int = 30) -> dict[str, dict[str, str]]:
+    """Start ONLY the shared redis service (NEVER recreate mariadb/phpmyadmin/postgres)."""
+    _ensure_services_network()
+    st_now = infra_status()
+    if st_now["dockerlab-redis"]["health"] == "healthy":
+        return st_now
+    run_cmd(infra_compose_cmd(["up", "-d", "redis"]))
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline:
+        st = infra_status()
+        if st["dockerlab-redis"]["health"] == "healthy":
+            return st
+        time.sleep(1)
+    raise RuntimeError("Redis service (dockerlab-redis) did not become healthy in time.")
+
+
 def ensure_postgres_up(wait_seconds: int = 45) -> dict[str, dict[str, str]]:
     """Start ONLY the optional postgres service (NEVER recreate mariadb/redis/phpmyadmin)."""
     _ensure_services_network()

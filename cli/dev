@@ -96,6 +96,7 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     p_cr.add_argument("--extra-port", action="append", help="Extra port mapping name=port (repeatable)")
     p_cr.add_argument("--dir", help="Custom destination directory (default: adapter projects_dir/<name>)")
     p_cr.add_argument("--runtime-version", help="Override default runtime version (validated against adapter)")
+    p_cr.add_argument("--app-version", help="Install a specific app version when supported by adapter (e.g., WordPress)")
     p_cr.add_argument("--web", help="Webserver type (e.g., nginx, apache, or none)")
     p_cr.add_argument("--db", "--database", dest="db", help="Database engine: mariadb, postgres, or none (validated against adapter)")
     p_cr.add_argument("--mode", help="Scaffold mode (e.g., fresh or empty; validated against adapter)")
@@ -155,6 +156,61 @@ def build_parser(color: bool = False) -> tuple[argparse.ArgumentParser, dict[str
     p_sy.add_argument("name", help="Registered project name")
     p_sy.set_defaults(func=commands.cmd_sync)
     cmd_parsers["sync"] = p_sy
+
+    # snapshot (online DB backups)
+    p_sn = _make_sub(sub, "snapshot", color=color)
+    sn_sub = p_sn.add_subparsers(dest="snapshot_action", required=True)
+
+    p_sn_cr = _make_sub(sn_sub, "create", spec_key="snapshot create", color=color)
+    p_sn_cr.add_argument("name", help="Registered project name")
+    p_sn_cr.add_argument("--label", help="Optional snapshot label (letters, digits, _, -; max 32)")
+    p_sn_cr.set_defaults(func=commands.cmd_snapshot_create)
+
+    p_sn_ls = _make_sub(sn_sub, "list", spec_key="snapshot list", color=color)
+    p_sn_ls.add_argument("name", help="Registered project name")
+    p_sn_ls.set_defaults(func=commands.cmd_snapshot_list)
+
+    p_sn_rs = _make_sub(sn_sub, "restore", spec_key="snapshot restore", color=color)
+    p_sn_rs.add_argument("name", help="Registered project name")
+    p_sn_rs.add_argument("snapshot", help="Snapshot ID or path strictly inside .dockerlab/snapshots/")
+    p_sn_rs.add_argument("--confirm", required=True, help="Must exactly match <name> to confirm DB restore")
+    p_sn_rs.set_defaults(func=commands.cmd_snapshot_restore)
+
+    p_sn_dl = _make_sub(sn_sub, "delete", spec_key="snapshot delete", color=color)
+    p_sn_dl.add_argument("name", help="Registered project name")
+    p_sn_dl.add_argument("snapshot", help="Snapshot ID or path strictly inside .dockerlab/snapshots/")
+    p_sn_dl.add_argument("--confirm", required=True, help="Must exactly match <name> to confirm snapshot deletion")
+    p_sn_dl.set_defaults(func=commands.cmd_snapshot_delete)
+
+    cmd_parsers["snapshot"] = p_sn
+    cmd_parsers["snapshot create"] = p_sn_cr
+    cmd_parsers["snapshot list"] = p_sn_ls
+    cmd_parsers["snapshot restore"] = p_sn_rs
+    cmd_parsers["snapshot delete"] = p_sn_dl
+
+    # service (mid-project optional services)
+    p_sv = _make_sub(sub, "service", color=color)
+    sv_sub = p_sv.add_subparsers(dest="service_action", required=True)
+
+    p_sv_ls = _make_sub(sv_sub, "list", spec_key="service list", color=color)
+    p_sv_ls.add_argument("name", help="Registered project name")
+    p_sv_ls.set_defaults(func=commands.cmd_service_list)
+
+    p_sv_ad = _make_sub(sv_sub, "add", spec_key="service add", color=color)
+    p_sv_ad.add_argument("service", help="Service name (e.g., redis)")
+    p_sv_ad.add_argument("name", help="Registered project name")
+    p_sv_ad.set_defaults(func=commands.cmd_service_add)
+
+    p_sv_rm = _make_sub(sv_sub, "remove", spec_key="service remove", color=color)
+    p_sv_rm.add_argument("service", help="Service name (e.g., redis)")
+    p_sv_rm.add_argument("name", help="Registered project name")
+    p_sv_rm.add_argument("--force", action="store_true", help="Disable even if active Redis references exist in src/.env")
+    p_sv_rm.set_defaults(func=commands.cmd_service_remove)
+
+    cmd_parsers["service"] = p_sv
+    cmd_parsers["service list"] = p_sv_ls
+    cmd_parsers["service add"] = p_sv_ad
+    cmd_parsers["service remove"] = p_sv_rm
 
     # list / status
     p_li = _make_sub(sub, "list", color=color)

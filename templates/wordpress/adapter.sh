@@ -14,13 +14,23 @@ case "${HOOK}" in
     post_create)
         mkdir -p "${PROJ}/src/wp-content/uploads"
         if [[ "${MODE}" == "fresh" ]]; then
-            echo "[wordpress] Downloading latest stable WordPress into ${PROJ}/src ..."
+            APP_VER="${DL_APP_VERSION:-}"
+            if [[ -n "${APP_VER}" ]]; then
+                WP_URL="https://wordpress.org/wordpress-${APP_VER}.tar.gz"
+                echo "[wordpress] Downloading WordPress ${APP_VER} into ${PROJ}/src ..."
+            else
+                WP_URL="https://wordpress.org/latest.tar.gz"
+                echo "[wordpress] Downloading latest stable WordPress into ${PROJ}/src ..."
+            fi
             TMP_TAR="$(mktemp /tmp/dl-wp-XXXXXX.tar.gz)"
             trap 'rm -f "${TMP_TAR}"' EXIT
-            curl -fsSL "https://wordpress.org/latest.tar.gz" -o "${TMP_TAR}"
+            if ! curl -fsSL "${WP_URL}" -o "${TMP_TAR}"; then
+                echo "[ERROR] Failed to download WordPress from ${WP_URL} (version not found or network error)." >&2
+                exit 1
+            fi
             tar -xzf "${TMP_TAR}" -C "${PROJ}/src" --strip-components=1
             chown -R "${HOST_UID}:${HOST_GID}" "${PROJ}/src"
-            echo "[wordpress] Source ready (owner ${HOST_UID}:${HOST_GID})."
+            echo "[wordpress] Source ready (owner ${HOST_UID}:${HOST_GID}${APP_VER:+, version ${APP_VER}})."
         else
             chown -R "${HOST_UID}:${HOST_GID}" "${PROJ}/src"
             echo "[wordpress] Empty src/ prepared (owner ${HOST_UID}:${HOST_GID})."

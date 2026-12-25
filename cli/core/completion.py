@@ -20,7 +20,7 @@ REPEATABLE_FLAGS = {"--extra-port"}
 # Exact implemented flags per command/subcommand (kept strictly aligned with cli/dev).
 COMMAND_FLAGS: dict[str, list[str]] = {
     "create": [
-        "--port", "--extra-port", "--dir", "--runtime-version", "--web",
+        "--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web",
         "--db", "--database", "--mode", "--tools", "--no-start", "--dry-run", "-h", "--help",
     ],
     "register": ["-h", "--help"],
@@ -31,6 +31,15 @@ COMMAND_FLAGS: dict[str, list[str]] = {
     "restore": ["--restore-db", "--no-start", "-h", "--help"],
     "delete": ["--runtime-only", "--purge-all", "--confirm", "-h", "--help"],
     "sync": ["-h", "--help"],
+    "snapshot": ["-h", "--help"],
+    "snapshot create": ["--label", "-h", "--help"],
+    "snapshot list": ["-h", "--help"],
+    "snapshot restore": ["--confirm", "-h", "--help"],
+    "snapshot delete": ["--confirm", "-h", "--help"],
+    "service": ["-h", "--help"],
+    "service list": ["-h", "--help"],
+    "service add": ["-h", "--help"],
+    "service remove": ["--force", "-h", "--help"],
     "list": ["--state", "--stack", "-h", "--help"],
     "status": ["-h", "--help"],
     "logs": ["--tail", "-h", "--help"],
@@ -56,8 +65,12 @@ COMMAND_FLAGS: dict[str, list[str]] = {
 SUBCOMMANDS: dict[str, list[str]] = {
     "infra": ["up", "down", "status"],
     "php": ["list", "enable", "disable", "check"],
+    "snapshot": ["create", "list", "restore", "delete"],
+    "service": ["list", "add", "remove"],
     "completion": ["bash", "zsh"],
 }
+
+_MANAGED_SERVICES = ["redis"]
 
 PROJECT_COMMANDS = {
     "start", "stop", "restart", "archive", "restore", "delete", "sync",
@@ -126,6 +139,19 @@ def _ordered_project_names(projects: dict[str, dict[str, Any]], cmd: str | None 
         return sorted(names)
     rank = {st: i for i, st in enumerate(prio)}
     return sorted(names, key=lambda n: (rank.get(str(projects[n].get("state") or ""), len(prio)), n))
+
+
+def _load_snapshot_ids(entry: dict[str, Any]) -> list[str]:
+    sdir = Path(str(entry.get("path") or "")) / ".dockerlab" / "snapshots"
+    if not sdir.is_dir():
+        return []
+    ids: list[str] = []
+    try:
+        for mp in sdir.glob("*.meta.json"):
+            ids.append(mp.name[:-10])
+    except Exception:
+        return []
+    return sorted(ids, reverse=True)
 
 
 def _load_php_extensions() -> list[str]:
@@ -307,7 +333,7 @@ def complete(words: list[str], cword: int) -> list[str]:
         if not rest:
             if cur.startswith("-"):
                 return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(cmd, []), used), cur)
-            return _filter_prefix(SUBCOMMANDS[cmd], cur)
+            return _filter_prefix(sorted(SUBCOMMANDS[cmd]), cur)
         subcmd = rest[0]
         sub_rest = rest[1:]
         sub_pos = [t for t in sub_rest if not t.startswith("-")]
@@ -328,6 +354,32 @@ def complete(words: list[str], cword: int) -> list[str]:
                 projects = _load_projects()
                 return _filter_prefix(_ordered_project_names(projects, runtime_filter="php", adapters=adapters), cur)
             return []
+        if cmd == "snapshot":
+            projects = _load_projects()
+            if subcmd in ("create", "list"):
+                if len(sub_pos) == 0:
+                    return _filter_prefix(_ordered_project_names(projects), cur)
+                return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
+            if subcmd in ("restore", "delete"):
+                if len(sub_pos) == 0:
+                    return _filter_prefix(_ordered_project_names(projects), cur)
+                if len(sub_pos) == 1:
+                    ent = projects.get(sub_pos[0])
+                    if ent:
+                        return _filter_prefix(_load_snapshot_ids(ent), cur)
+                return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
+        if cmd == "service":
+            projects = _load_projects()
+            if subcmd == "list":
+                if len(sub_pos) == 0:
+                    return _filter_prefix(_ordered_project_names(projects), cur)
+                return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
+            if subcmd in ("add", "remove"):
+                if len(sub_pos) == 0:
+                    return _filter_prefix(_MANAGED_SERVICES, cur)
+                if len(sub_pos) == 1:
+                    return _filter_prefix(_ordered_project_names(projects), cur)
+                return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
         return _filter_prefix(_filter_flags(COMMAND_FLAGS.get(sub_key, []), _used_flags(sub_rest)), cur)
 
     # help [command] [subcommand]
@@ -355,7 +407,7 @@ def complete(words: list[str], cword: int) -> list[str]:
         adapters = _load_adapters()
         pos = [t for t in rest if not t.startswith("-")]
         # Careful: tokens that are values of value-taking flags shouldn't count as positional args
-        value_flags = {"--port", "--extra-port", "--dir", "--runtime-version", "--web", "--db", "--database", "--mode"}
+        value_flags = {"--port", "--extra-port", "--dir", "--runtime-version", "--app-version", "--web", "--db", "--database", "--mode"}
         clean_pos: list[str] = []
         skip_next = False
         for t in rest:
@@ -370,7 +422,10 @@ def complete(words: list[str], cword: int) -> list[str]:
         if len(clean_pos) == 0 and not cur.startswith("-"):
             return _filter_prefix(sorted(adapters.keys()), cur)
         if len(clean_pos) >= 2 or cur.startswith("-"):
-            return _filter_prefix(_filter_flags(COMMAND_FLAGS["create"], used), cur)
+            flags = list(COMMAND_FLAGS["create"])
+            if clean_pos and not (adapters.get(clean_pos[0]) or {}).get("supports_app_version"):
+                flags = [f for f in flags if f != "--app-version"]
+            return _filter_prefix(_filter_flags(flags, used), cur)
         return []
 
     # Project-scoped commands

@@ -42,6 +42,9 @@
   "secrets": ["APP_SECRET"],
   "modes": ["fresh", "empty"],
   "default_mode": "fresh",
+  "service_hints": {
+    "redis": "Add `redis` to src/requirements.txt and run `dev run <project> install` (installs inside ./src/.venv)."
+  },
   "healthcheck": {
     "path": "/healthz",
     "expected_codes": [200]

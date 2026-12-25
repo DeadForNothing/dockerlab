@@ -98,14 +98,14 @@ else:
     db_port = r.get("DB_PORT", "3306")
     db_url = f"mysql://{quote(db_user, safe='')}:{quote(db_pass, safe='')}@{db_host}:{db_port}/{quote(db_name, safe='')}?charset=utf8mb4" if db_name else ""
 
-rd_host = r.get("REDIS_HOST", "redis")
-rd_port = r.get("REDIS_PORT", "6379")
+rd_host = r.get("REDIS_HOST", "")
+rd_port = r.get("REDIS_PORT", "")
 rd_pass = r.get("REDIS_PASSWORD", "")
-rd_db   = r.get("REDIS_DATABASE", "0")
+rd_db   = r.get("REDIS_DATABASE", "")
 rd_pref = r.get("REDIS_PREFIX", "")
 
 rd_auth = f":{quote(rd_pass, safe='')}@" if rd_pass else ""
-rd_url = f"redis://{rd_auth}{rd_host}:{rd_port}/{rd_db}"
+rd_url = f"redis://{rd_auth}{rd_host}:{rd_port or '6379'}/{rd_db or '0'}" if rd_host else ""
 
 updates = {
     "PORT": r.get("APP_INTERNAL_PORT", "8084"),

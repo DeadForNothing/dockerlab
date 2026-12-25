@@ -42,6 +42,9 @@
   "secrets": ["APP_SECRET"],
   "modes": ["fresh", "empty"],
   "default_mode": "fresh",
+  "service_hints": {
+    "redis": "Run `dev exec <project> app -- npm install redis` to add the Node Redis client."
+  },
   "healthcheck": {
     "path": "/healthz",
     "expected_codes": [200]

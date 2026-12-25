@@ -12,7 +12,7 @@ from typing import Any, Callable, TextIO
 from .adapters import discover_adapters
 from .config import DOCKERLAB_ROOT, REGISTRY_PATH
 
-CLI_VERSION = "1.7.0-dev"
+CLI_VERSION = "1.8.0-dev"
 
 # ANSI SGR codes (emitted ONLY when stdout is a TTY and NO_COLOR / --no-color are not set)
 _RESET = "\033[0m"
@@ -55,6 +55,8 @@ ROOT_COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("restore",  "Restore an archived project (optional explicit DB import)"),
         ("delete",   "Delete runtime or entire project (requires --confirm <name>)"),
         ("sync",     "Sync .env from dockerlab.yml while preserving existing secrets"),
+        ("snapshot", "Create, list, restore, or delete online database snapshots"),
+        ("service",  "Inspect, add, or remove optional project services (e.g., redis)"),
     ]),
     ("INSPECTION & DAILY WORK", [
         ("list",     "List registered projects across all stacks"),
@@ -87,6 +89,7 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
         ),
         "examples": [
             "dev create wordpress my-site --web nginx --runtime-version 8.4",
+            "dev create wordpress my-site --app-version 6.7.2 --no-start",
             "dev create laravel my-app --db postgres --extra-port vite=5174",
             "dev create go my-api --db postgres --mode fresh",
             "dev create rust my-svc --db mariadb --mode empty --no-start",
@@ -194,6 +197,90 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {
             "dev sync my-app",
         ],
         "see_also": ["dev restart", "dev guide profiles", "dev guide db"],
+    },
+    "snapshot": {
+        "summary": "Create, list, restore, or delete online database snapshots",
+        "description": (
+            "Manages mode-0600 compressed SQL snapshots stored in <project>/.dockerlab/snapshots/ "
+            "with SHA-256 checksums and optional src/.git metadata. Works online without stopping "
+            "containers across both MariaDB and PostgreSQL."
+        ),
+        "examples": [
+            "dev snapshot create my-site --label before-upgrade",
+            "dev snapshot list my-site",
+            "dev snapshot restore my-site 20261225T120000Z-before-upgrade --confirm my-site",
+            "dev snapshot delete my-site 20261225T120000Z-before-upgrade --confirm my-site",
+        ],
+        "see_also": ["dev guide snapshots", "dev archive", "dev restore"],
+    },
+    "snapshot create": {
+        "summary": "Create an online database snapshot without stopping containers",
+        "description": "Dumps MariaDB or PostgreSQL to .dockerlab/snapshots/<timestamp>[-<label>].sql.gz (0600) plus .meta.json.",
+        "examples": [
+            "dev snapshot create my-site",
+            "dev snapshot create my-site --label pre-migration",
+        ],
+        "see_also": ["dev snapshot list", "dev snapshot restore", "dev guide snapshots"],
+    },
+    "snapshot list": {
+        "summary": "List database snapshots for a project (newest first)",
+        "description": "Displays ID, timestamp, label, DB engine, size, Git branch/commit, and short SHA-256.",
+        "examples": [
+            "dev snapshot list my-site",
+        ],
+        "see_also": ["dev snapshot create", "dev snapshot restore"],
+    },
+    "snapshot restore": {
+        "summary": "Restore a database snapshot (verifies db_engine & SHA-256)",
+        "description": "Requires --confirm <name>, rejects paths outside .dockerlab/snapshots/, and verifies checksum before importing.",
+        "examples": [
+            "dev snapshot restore my-site 20261225T120000Z-pre-migration --confirm my-site",
+        ],
+        "see_also": ["dev snapshot list", "dev guide snapshots"],
+    },
+    "snapshot delete": {
+        "summary": "Delete a snapshot (.sql.gz + .meta.json pair)",
+        "description": "Requires --confirm <name> and restricts deletion strictly inside .dockerlab/snapshots/.",
+        "examples": [
+            "dev snapshot delete my-site 20261225T120000Z-pre-migration --confirm my-site",
+        ],
+        "see_also": ["dev snapshot list", "dev guide snapshots"],
+    },
+    "service": {
+        "summary": "Inspect, add, or remove optional project services (e.g., redis)",
+        "description": "Safely toggles optional shared services in dockerlab.yml and syncs .env without overwriting app secrets or drivers.",
+        "examples": [
+            "dev service list my-app",
+            "dev service add redis my-app",
+            "dev service remove redis my-app",
+            "dev service remove redis my-app --force",
+        ],
+        "see_also": ["dev guide services", "dev sync", "dev infra status"],
+    },
+    "service list": {
+        "summary": "Show declared project services and live shared container status",
+        "description": "Displays mariadb, postgres, and redis status in dockerlab.yml alongside Docker health status.",
+        "examples": [
+            "dev service list my-app",
+        ],
+        "see_also": ["dev service add", "dev service remove"],
+    },
+    "service add": {
+        "summary": "Enable an optional shared service (redis) on an existing project",
+        "description": "Updates dockerlab.yml, starts only the missing shared service if needed, registers PHP extension when applicable, syncs .env, and prints adapter hints.",
+        "examples": [
+            "dev service add redis my-app",
+        ],
+        "see_also": ["dev service list", "dev service remove", "dev guide services"],
+    },
+    "service remove": {
+        "summary": "Disable an optional shared service (redis) safely",
+        "description": "Checks src/.env for active Redis driver references (prints key names only, never values). Pass --force to override.",
+        "examples": [
+            "dev service remove redis my-app",
+            "dev service remove redis my-app --force",
+        ],
+        "see_also": ["dev service list", "dev service add", "dev guide services"],
     },
     "list": {
         "summary": "List registered projects across all stacks",
@@ -637,10 +724,50 @@ Hard safety boundaries:
 """
 
 
+def _guide_snapshots() -> str:
+    return """# Online Database Snapshots Guide
+
+Snapshots live in `<project>/.dockerlab/snapshots/` (mode 0600) and survive `dev archive`.
+They run online without stopping or restarting project containers (MariaDB & PostgreSQL).
+
+Commands:
+  dev snapshot create <name> [--label <slug>]
+  dev snapshot list <name>
+  dev snapshot restore <name> <id-or-path> --confirm <name>
+  dev snapshot delete <name> <id-or-path> --confirm <name>
+
+Safety guarantees:
+- Labels match `^[a-zA-Z0-9_-]{1,32}$`.
+- Paths outside `<project>/.dockerlab/snapshots/` (e.g. `../`) are rejected.
+- Restore verifies both `db_engine` compatibility and SHA-256 checksum before importing.
+- Each `.meta.json` records `git_branch` and `git_commit` if `src/.git` exists.
+"""
+
+
+def _guide_services() -> str:
+    return """# Optional Project Services Guide
+
+Toggle shared services such as Redis mid-project without rebuilding images or overwriting secrets:
+  dev service list <name>
+  dev service add redis <name>
+  dev service remove redis <name> [--force]
+
+Behavior:
+- `add redis` enables `services.redis.enabled: true` in `dockerlab.yml`, starts only
+  `dockerlab-redis` if unhealthy, registers the `redis` PHP extension if present in the image,
+  syncs `.env` / `src/.env` (preserving `APP_KEY`, `APP_SECRET`, and `DB_PASSWORD`), and prints
+  non-destructive hints from `adapter.json` (`service_hints.redis`).
+- `remove redis` checks `src/.env` for active Redis driver references (reporting key names
+  only, never secret values) and aborts unless `--force` is provided.
+"""
+
+
 GENERIC_GUIDES: dict[str, tuple[str, Callable[[], str]]] = {
     "quickstart": ("First project from zero to browser", _guide_quickstart),
     "stacks":     ("Live table of all discovered stack adapters", _guide_stacks),
     "db":         ("Selecting --db mariadb|postgres|none and dump/restore", _guide_db),
+    "snapshots":  ("Online MariaDB/PostgreSQL snapshots with SHA-256 verification", _guide_snapshots),
+    "services":   ("Adding or removing optional services like Redis safely", _guide_services),
     "profiles":   ("Switching webservers and optional Compose profiles", _guide_profiles),
     "lifecycle":  ("stop vs archive vs restore vs delete", _guide_lifecycle),
     "php":        ("Shared dockerlab/php images and extensions", _guide_php),

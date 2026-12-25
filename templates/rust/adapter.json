@@ -50,6 +50,9 @@
   "secrets": ["APP_SECRET"],
   "modes": ["fresh", "empty"],
   "default_mode": "fresh",
+  "service_hints": {
+    "redis": "Add the `redis` crate to src/Cargo.toml and run `dev run <project> check`."
+  },
   "healthcheck": {
     "path": "/healthz",
     "expected_codes": [200]

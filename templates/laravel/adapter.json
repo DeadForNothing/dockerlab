@@ -49,6 +49,9 @@
   "secrets": [],
   "modes": ["fresh", "empty"],
   "default_mode": "fresh",
+  "service_hints": {
+    "redis": "Optionally switch CACHE_STORE, SESSION_DRIVER, or QUEUE_CONNECTION to `redis` in src/.env (phpredis is already installed in dockerlab/php)."
+  },
   "healthcheck": {
     "path": "/up",
     "expected_codes": [200]

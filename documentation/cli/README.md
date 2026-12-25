@@ -30,8 +30,8 @@ dev stacks
 
 # ساخت پروژه جدید (تخصیص خودکار پورت آزاد، انتخاب DB، تولید .env امن 0600 و کش مشترک)
 dev create <stack> <name> [--port <p>] [--extra-port name=port] [--dir <path>] \
-           [--runtime-version <v>] [--web <type>] [--db mariadb|postgres|none] \
-           [--mode fresh|empty] [--tools] [--no-start] [--dry-run]
+           [--runtime-version <v>] [--app-version <ver>] [--web <type>] \
+           [--db mariadb|postgres|none] [--mode fresh|empty] [--tools] [--no-start] [--dry-run]
 
 # ثبت غیرتخریبی پروژه‌ای که قبلاً دستی ساخته شده (بدون دست‌زدن به فایل‌ها)
 dev register <path>
@@ -43,6 +43,17 @@ dev start <name> [--tools]
 dev stop <name>          # حفظ کانتینرها و Volumeها برای start سریع
 dev restart <name>       # sync + recreate
 dev sync <name>          # بازسازی .env از dockerlab.yml با حفظ رمزها و Saltهای موجود
+
+# Snapshot آنلاین دیتابیس (بدون توقف کانتینرها — MariaDB و PostgreSQL)
+dev snapshot create <name> [--label <slug>]
+dev snapshot list <name>
+dev snapshot restore <name> <id-or-path> --confirm <name>
+dev snapshot delete <name> <id-or-path> --confirm <name>
+
+# مدیریت سرویس‌های اختیاری وسط پروژه (بدون بازنویسی APP_KEY/DB_PASSWORD/درایورها)
+dev service list <name>
+dev service add redis <name>
+dev service remove redis <name> [--force]
 
 # بایگانی و بازیابی پروژه‌ها (بدون انفجار Image)
 dev archive <name> [--dump-db]              # خروجی *.sql.gz با مجوز 0600 + archive-meta.json

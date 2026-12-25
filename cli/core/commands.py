@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -28,6 +30,7 @@ from .docker_ops import (
     dump_database_gz,
     ensure_infra_for_project,
     ensure_infra_up,
+    ensure_redis_up,
     ensure_shared_cache_volumes,
     infra_down_safe,
     infra_status,
@@ -190,18 +193,27 @@ def _sync_project_env(
         for k in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
             values[k] = ""
 
-    if svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False)):
-        values.setdefault("REDIS_HOST", "redis")
-        values.setdefault("REDIS_PORT", "6379")
-        r_meta = adapter_svcs.get("redis") or {}
+    redis_enabled = svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False))
+    r_meta = adapter_svcs.get("redis") or {}
+    prefix_env = r_meta.get("prefix_env")
+    db_idx_env = r_meta.get("db_index_env")
+    if redis_enabled:
+        values["REDIS_HOST"] = values.get("REDIS_HOST") or "redis"
+        values["REDIS_PORT"] = values.get("REDIS_PORT") or "6379"
         if infra_env.get("REDIS_PASSWORD"):
             values["REDIS_PASSWORD"] = infra_env["REDIS_PASSWORD"]
-        prefix_env = r_meta.get("prefix_env")
         if prefix_env and not values.get(prefix_env):
             values[prefix_env] = f"{name}:"
-        db_idx_env = r_meta.get("db_index_env")
         if db_idx_env and not values.get(db_idx_env):
             values[db_idx_env] = str(svcs.get("redis", {}).get("db_index", 0))
+    else:
+        for rk in ("REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "REDIS_DB", "REDIS_DATABASE", "REDIS_PREFIX"):
+            if rk in values or rk in (prefix_env, db_idx_env):
+                values[rk] = ""
+        if prefix_env:
+            values[prefix_env] = ""
+        if db_idx_env:
+            values[db_idx_env] = ""
 
     # Adapter-declared secrets: generate ONLY if missing/empty/placeholder (preserve existing!)
     for skey in adapter.get("secrets") or []:
@@ -395,6 +407,14 @@ def cmd_create(args: Any) -> int:
     if mode not in modes:
         raise ValueError(f"Unsupported mode '{mode}' for stack '{args.stack}'. Allowed: {', '.join(modes)}")
 
+    app_version = (getattr(args, "app_version", None) or "").strip()
+    if app_version:
+        if not adapter.get("supports_app_version"):
+            raise ValueError(f"Stack '{args.stack}' does not support --app-version.")
+        ver_re = str(adapter.get("app_version_regex") or r"^[0-9]+\.[0-9]+(\.[0-9]+)?$")
+        if not re.fullmatch(ver_re, app_version):
+            raise ValueError(f"Invalid --app-version '{app_version}' for stack '{args.stack}' (expected pattern: {ver_re}).")
+
     # Allocate primary + extra ports cleanly (avoid registry & host conflicts)
     ports: dict[str, int] = {}
     chosen: set[int] = set()
@@ -423,7 +443,7 @@ def cmd_create(args: Any) -> int:
             chosen.add(pval)
 
     if args.dry_run:
-        print(json.dumps({
+        plan: dict[str, Any] = {
             "dry_run": True,
             "name": args.name,
             "stack": args.stack,
@@ -433,13 +453,20 @@ def cmd_create(args: Any) -> int:
             "database": db_engine,
             "mode": mode,
             "ports": ports,
-        }, indent=2))
+        }
+        if app_version:
+            plan["app_version"] = app_version
+        print(json.dumps(plan, indent=2))
         return 0
 
     # Copy template and write metadata
     _copy_template(adapter, proj_path)
     cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
     _update_yaml_metadata(cfg_path, args.name, args.stack, rt_name, rt_ver, ws, ports, db_engine=db_engine)
+    if app_version:
+        raw_after = load_yaml(cfg_path)
+        raw_after["app_version"] = app_version
+        save_yaml_atomic(cfg_path, raw_after)
     norm = normalize_project_config(load_yaml(cfg_path), adapter)
 
     # Ensure ONLY required shared infra services are up (never recreate healthy unrelated containers)
@@ -476,16 +503,16 @@ def cmd_create(args: Any) -> int:
     print(f"[OK] Wrote {proj_path / '.env'} (mode 0600, secrets redacted).")
 
     # Run adapter post_create hook (e.g., download source for fresh mode)
-    run_adapter_hook(
-        adapter, "post_create", proj_path,
-        extra_env={
-            "DL_PROJECT_NAME": args.name,
-            "DL_DB_ENGINE": db_engine,
-            "DL_CREATE_MODE": mode,
-            "DL_HOST_UID": str(os.getuid()),
-            "DL_HOST_GID": str(os.getgid()),
-        },
-    )
+    hook_env: dict[str, str] = {
+        "DL_PROJECT_NAME": args.name,
+        "DL_DB_ENGINE": db_engine,
+        "DL_CREATE_MODE": mode,
+        "DL_HOST_UID": str(os.getuid()),
+        "DL_HOST_GID": str(os.getgid()),
+    }
+    if app_version:
+        hook_env["DL_APP_VERSION"] = app_version
+    run_adapter_hook(adapter, "post_create", proj_path, extra_env=hook_env)
 
     now = utc_now()
     entry = {
@@ -1093,4 +1120,353 @@ def cmd_cleanup(args: Any) -> int:
     for i in sel_i:
         run_cmd(["docker", "image", "rm", i["id"]])
     print("[OK] Safe cleanup complete (volumes, shared services, and active images were untouched).")
+    return 0
+
+
+# ---------------- Online DB Snapshots (MariaDB & PostgreSQL) ----------------
+
+_SNAPSHOT_LABEL_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
+_MANAGED_SERVICES = {"redis"}
+_REDIS_INFRA_KEYS = {
+    "REDIS_CLIENT", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "REDIS_USERNAME",
+    "REDIS_DB", "REDIS_CACHE_DB", "REDIS_DATABASE", "REDIS_PREFIX", "REDIS_URL",
+}
+_REDIS_DRIVER_KEYS = {
+    "CACHE_STORE", "CACHE_DRIVER", "SESSION_DRIVER", "QUEUE_CONNECTION", "BROADCAST_CONNECTION",
+}
+
+
+def _snapshots_dir(proj_path: Path) -> Path:
+    return proj_path / ".dockerlab" / "snapshots"
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _read_src_git_meta(proj_path: Path) -> dict[str, str | None]:
+    src = proj_path / "src"
+    if not (src / ".git").exists():
+        return {"git_branch": None, "git_commit": None}
+    b = run_cmd(["git", "-C", str(src), "rev-parse", "--abbrev-ref", "HEAD"], capture=True, check=False)
+    c = run_cmd(["git", "-C", str(src), "rev-parse", "--short", "HEAD"], capture=True, check=False)
+    return {
+        "git_branch": b.stdout.strip() if b.returncode == 0 else None,
+        "git_commit": c.stdout.strip() if c.returncode == 0 else None,
+    }
+
+
+def _write_json_0600(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def _resolve_snapshot_pair(proj_path: Path, id_or_path: str) -> tuple[str, Path, Path]:
+    """Strictly restrict snapshot access to <project>/.dockerlab/snapshots/ (rejects traversal)."""
+    sdir = _snapshots_dir(proj_path).resolve()
+    raw = id_or_path.strip()
+    if not raw:
+        raise ValueError("Snapshot id or path is required.")
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        target = candidate.resolve()
+    elif "/" in raw or "\\" in raw or ".." in raw:
+        target = (proj_path / raw).resolve()
+    else:
+        name = raw
+        if name.endswith(".sql.gz"):
+            name = name[:-7]
+        elif name.endswith(".meta.json"):
+            name = name[:-10]
+        target = (sdir / f"{name}.sql.gz").resolve()
+
+    if target.parent != sdir:
+        raise ValueError(f"Snapshot path '{id_or_path}' is outside allowed directory: {sdir}")
+
+    fname = target.name
+    if fname.endswith(".sql.gz"):
+        snap_id = fname[:-7]
+    elif fname.endswith(".meta.json"):
+        snap_id = fname[:-10]
+    else:
+        snap_id = fname
+    gz_path = sdir / f"{snap_id}.sql.gz"
+    meta_path = sdir / f"{snap_id}.meta.json"
+    if not gz_path.is_file() or not meta_path.is_file():
+        raise FileNotFoundError(f"Snapshot '{snap_id}' not found in {sdir}")
+    return snap_id, gz_path, meta_path
+
+
+def _human_size(n: int) -> str:
+    val = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if val < 1024 or unit == "GB":
+            return f"{int(val)}B" if unit == "B" else f"{val:.1f}{unit}"
+        val /= 1024.0
+    return f"{n}B"
+
+
+def cmd_snapshot_create(args: Any) -> int:
+    entry, proj_path, _, norm = _require_registered(args.name)
+    env = read_env_file(proj_path / ".env")
+    db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "none"
+    if db_engine == "none":
+        raise ValueError(f"Project '{args.name}' uses db_engine=none; cannot create a database snapshot.")
+    db_name = env.get("DB_NAME", "")
+    if not db_name:
+        raise ValueError(f"DB_NAME is missing in {proj_path / '.env'}; cannot create snapshot.")
+
+    label = (args.label or "").strip()
+    if label and not _SNAPSHOT_LABEL_RE.fullmatch(label):
+        raise ValueError(f"Invalid snapshot label '{label}'. Allowed: letters, digits, underscore, hyphen (max 32).")
+
+    # Verify required DB container is healthy WITHOUT stopping or restarting anything
+    st = infra_status()
+    cname = "dockerlab-postgres" if db_engine == "postgres" else "dockerlab-mariadb"
+    if st.get(cname, {}).get("health") != "healthy":
+        raise RuntimeError(f"Required database service '{cname}' is not healthy ({st.get(cname, {}).get('status', 'absent')}). Start it first.")
+
+    ts_iso = utc_now()
+    ts_slug = ts_iso.replace(":", "").replace("-", "").replace("+0000", "Z")
+    snap_id = f"{ts_slug}-{label}" if label else ts_slug
+    sdir = _snapshots_dir(proj_path)
+    sdir.mkdir(parents=True, exist_ok=True)
+    gz_path = sdir / f"{snap_id}.sql.gz"
+    meta_path = sdir / f"{snap_id}.meta.json"
+    if gz_path.exists() or meta_path.exists():
+        raise ValueError(f"Snapshot '{snap_id}' already exists; choose a different --label or wait a second.")
+
+    dump_database_gz(
+        db_name, gz_path,
+        db_engine=db_engine,
+        db_user=env.get("DB_USER") or None,
+        db_password=env.get("DB_PASSWORD") or None,
+    )
+    os.chmod(gz_path, 0o600)
+    digest = _sha256_file(gz_path)
+    size_bytes = gz_path.stat().st_size
+    git_meta = _read_src_git_meta(proj_path)
+
+    meta = {
+        "id": snap_id,
+        "created_at": ts_iso,
+        "label": label or None,
+        "project": args.name,
+        "stack": entry["stack"],
+        "db_engine": db_engine,
+        "sha256": digest,
+        "size_bytes": size_bytes,
+        "runtime": f"{norm.get('runtime_name')}:{norm.get('runtime_version')}" if norm.get("runtime_name") else "none",
+        "webserver": norm.get("webserver"),
+        "git_branch": git_meta["git_branch"],
+        "git_commit": git_meta["git_commit"],
+    }
+    _write_json_0600(meta_path, meta)
+    print(f"[OK] Online snapshot '{snap_id}' created ({db_engine}, {_human_size(size_bytes)}, sha256={digest[:12]}, mode 0600).")
+    return 0
+
+
+def cmd_snapshot_list(args: Any) -> int:
+    _, proj_path, _, _ = _require_registered(args.name)
+    sdir = _snapshots_dir(proj_path)
+    if not sdir.is_dir():
+        print(f"No snapshots found for '{args.name}'.")
+        return 0
+    items: list[dict[str, Any]] = []
+    for mp in sdir.glob("*.meta.json"):
+        try:
+            items.append(json.loads(mp.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+    if not items:
+        print(f"No snapshots found for '{args.name}'.")
+        return 0
+    items.sort(key=lambda m: str(m.get("created_at") or ""), reverse=True)
+    print(f"{'ID':30s} {'CREATED':25s} {'LABEL':14s} {'ENGINE':9s} {'SIZE':8s} {'GIT':16s} SHA256")
+    for m in items:
+        git_s = f"{m['git_branch']}@{m['git_commit']}" if m.get("git_commit") else "-"
+        print(
+            f"{str(m.get('id', '?')):30s} "
+            f"{str(m.get('created_at', '-')):25s} "
+            f"{str(m.get('label') or '-'):14s} "
+            f"{str(m.get('db_engine', '-')):9s} "
+            f"{_human_size(int(m.get('size_bytes') or 0)):8s} "
+            f"{git_s[:16]:16s} "
+            f"{str(m.get('sha256', '-'))[:12]}"
+        )
+    return 0
+
+
+def cmd_snapshot_restore(args: Any) -> int:
+    _, proj_path, _, norm = _require_registered(args.name)
+    if args.confirm != args.name:
+        raise ValueError(f"Explicit confirmation required: pass --confirm {args.name}")
+    snap_id, gz_path, meta_path = _resolve_snapshot_pair(proj_path, args.snapshot)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+    env = read_env_file(proj_path / ".env")
+    db_engine = norm.get("db_engine") or env.get("DB_ENGINE") or "none"
+    meta_engine = str(meta.get("db_engine") or "").strip().lower()
+    if db_engine == "none":
+        raise ValueError(f"Project '{args.name}' uses db_engine=none; cannot restore snapshot.")
+    if meta_engine and meta_engine != db_engine:
+        raise ValueError(f"Database engine mismatch: snapshot '{snap_id}' is '{meta_engine}', project uses '{db_engine}'.")
+
+    expected_sha = str(meta.get("sha256") or "")
+    actual_sha = _sha256_file(gz_path)
+    if not expected_sha or actual_sha != expected_sha:
+        raise RuntimeError(f"SHA-256 verification failed for snapshot '{snap_id}' (expected {expected_sha[:12]}, got {actual_sha[:12]}).")
+
+    db_name = env.get("DB_NAME", "")
+    if not db_name:
+        raise ValueError(f"DB_NAME missing in {proj_path / '.env'}; cannot restore snapshot.")
+
+    st = infra_status()
+    cname = "dockerlab-postgres" if db_engine == "postgres" else "dockerlab-mariadb"
+    if st.get(cname, {}).get("health") != "healthy":
+        raise RuntimeError(f"Required database service '{cname}' is not healthy. Start it first.")
+
+    restore_database_gz(
+        db_name, gz_path,
+        db_engine=db_engine,
+        db_user=env.get("DB_USER") or None,
+        db_password=env.get("DB_PASSWORD") or None,
+    )
+    print(f"[OK] Restored snapshot '{snap_id}' into {db_engine} database '{db_name}' (sha256 verified: {actual_sha[:12]}).")
+    return 0
+
+
+def cmd_snapshot_delete(args: Any) -> int:
+    _, proj_path, _, _ = _require_registered(args.name)
+    if args.confirm != args.name:
+        raise ValueError(f"Explicit confirmation required: pass --confirm {args.name}")
+    snap_id, gz_path, meta_path = _resolve_snapshot_pair(proj_path, args.snapshot)
+    gz_path.unlink()
+    meta_path.unlink()
+    print(f"[OK] Deleted snapshot '{snap_id}' ({gz_path.name} + {meta_path.name}).")
+    return 0
+
+
+# ---------------- Mid-project Optional Services ----------------
+
+def _find_active_redis_keys(app_env_path: Path) -> list[str]:
+    """Return ONLY key names referencing Redis in src/.env (never return values or secrets)."""
+    if not app_env_path.is_file():
+        return []
+    hits: list[str] = []
+    for raw in app_env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        key = k.strip()
+        val = v.strip().strip('"').strip("'").lower()
+        if key in _REDIS_INFRA_KEYS:
+            continue
+        if key in _REDIS_DRIVER_KEYS and "redis" in val:
+            hits.append(key)
+        elif key == "WP_REDIS_DISABLED" and val in ("false", "0", "no"):
+            hits.append(key)
+        elif val in ("redis", "predis", "phpredis"):
+            hits.append(key)
+    return sorted(set(hits))
+
+
+def cmd_service_list(args: Any) -> int:
+    _, proj_path, adapter, norm = _require_registered(args.name)
+    svcs = norm.get("services") or {}
+    adapter_svcs = adapter.get("services") or {}
+    db_engine = norm.get("db_engine") or "none"
+    redis_enabled = bool(svcs.get("redis", {}).get("enabled", adapter_svcs.get("redis", {}).get("enabled_default", False)))
+    st = infra_status()
+
+    rows = [
+        ("mariadb", db_engine == "mariadb", st.get("dockerlab-mariadb", {})),
+        ("postgres", db_engine == "postgres", st.get("dockerlab-postgres", {})),
+        ("redis", redis_enabled, st.get("dockerlab-redis", {})),
+    ]
+    print(f"Project: {args.name} ({proj_path})")
+    print(f"{'SERVICE':12s} {'PROJECT':10s} {'CONTAINER':12s} HEALTH")
+    for sname, enabled, info in rows:
+        print(f"{sname:12s} {'enabled' if enabled else 'disabled':10s} {info.get('status', 'absent'):12s} {info.get('health', 'none')}")
+    return 0
+
+
+def cmd_service_add(args: Any) -> int:
+    svc = args.service.strip().lower()
+    if svc not in _MANAGED_SERVICES:
+        raise ValueError(f"Unsupported service '{svc}'. Manageable services: {', '.join(sorted(_MANAGED_SERVICES))}")
+    entry, proj_path, adapter, norm = _require_registered(args.name)
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    raw_cfg = load_yaml(cfg_path)
+    raw_cfg.setdefault("services", {})
+    r_blk = raw_cfg["services"].get("redis") if isinstance(raw_cfg["services"].get("redis"), dict) else {}
+    r_blk["enabled"] = True
+    r_blk.setdefault("mode", "shared")
+    r_blk.setdefault("db_index", 0)
+    r_blk.setdefault("prefix_ref", "REDIS_PREFIX")
+    raw_cfg["services"]["redis"] = r_blk
+
+    # For PHP runtimes, register `redis` extension if installed in the shared image (no duplicate)
+    php_note = ""
+    if norm.get("runtime_name") == "php":
+        image = f"dockerlab/php:{norm.get('runtime_version') or '8.4'}"
+        _, mods = _load_image_php_modules(image)
+        if "redis" in mods:
+            php_blk = _get_php_block_mut(raw_cfg)
+            cur_exts = [str(e) for e in php_blk.get("extensions") or []]
+            if "redis" not in {e.lower() for e in cur_exts}:
+                cur_exts.append("redis")
+                php_blk["extensions"] = cur_exts
+                php_note = f" (registered 'redis' in runtimes.php.extensions; verified in {image})"
+
+    save_yaml_atomic(cfg_path, raw_cfg)
+    ensure_redis_up()
+    new_norm = normalize_project_config(raw_cfg, adapter)
+    ports = dict(entry.get("ports") or {})
+    _sync_project_env(proj_path, adapter, new_norm, ports)
+    print(f"[OK] Enabled 'redis' for '{args.name}' and synced .env (APP_KEY/APP_SECRET/DB_PASSWORD preserved, mode 0600){php_note}.")
+    hint = ((adapter.get("service_hints") or {}).get("redis")) or ""
+    if hint:
+        print(f"[HINT] {hint.replace('<project>', args.name)}")
+    return 0
+
+
+def cmd_service_remove(args: Any) -> int:
+    svc = args.service.strip().lower()
+    if svc not in _MANAGED_SERVICES:
+        raise ValueError(f"Unsupported service '{svc}'. Manageable services: {', '.join(sorted(_MANAGED_SERVICES))}")
+    entry, proj_path, adapter, _ = _require_registered(args.name)
+    active_keys = _find_active_redis_keys(proj_path / "src" / ".env")
+    if active_keys and not args.force:
+        print(
+            f"[ERROR] Active Redis references detected in src/.env (keys only: {', '.join(active_keys)}).\n"
+            f"Update those keys first or re-run with --force to disable Redis in dockerlab.yml anyway.",
+            file=sys.stderr,
+        )
+        return 1
+
+    cfg_path = proj_path / adapter.get("config_file", "dockerlab.yml")
+    raw_cfg = load_yaml(cfg_path)
+    raw_cfg.setdefault("services", {})
+    r_blk = raw_cfg["services"].get("redis") if isinstance(raw_cfg["services"].get("redis"), dict) else {}
+    r_blk["enabled"] = False
+    r_blk.setdefault("mode", "shared")
+    raw_cfg["services"]["redis"] = r_blk
+    save_yaml_atomic(cfg_path, raw_cfg)
+
+    new_norm = normalize_project_config(raw_cfg, adapter)
+    ports = dict(entry.get("ports") or {})
+    _sync_project_env(proj_path, adapter, new_norm, ports)
+    print(f"[OK] Disabled 'redis' for '{args.name}' and cleared REDIS_* in .env (shared dockerlab-redis container untouched).")
     return 0
